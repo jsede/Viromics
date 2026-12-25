@@ -307,7 +307,7 @@ workflow {
         error "Invalid QC max N% thresholds: require 0 <= qc_pass_max_n (${qc_pass_max_n}) <= qc_warn_max_n (${qc_warn_max_n}) <= 100."
     }
 
-    log.info "Starting Viromics Pipeline..."
+    log.info "Starting Viromics Pipeline (v${workflow.manifest.version})..."
     log.info "Run ID              : ${run_id}"
     log.info "Platform            : ${params.platform}"
     log.info "Reads               : ${params.reads ?: 'None'}"
@@ -464,6 +464,7 @@ workflow {
 
     // Deterministic run provenance (no wall-clock timestamps so -resume caches AGGREGATE_METRICS)
     def run_config_map = [
+        pipeline_version: (workflow.manifest.version ?: '2.1.0').toString(),
         run_id: run_id,
         platform: params.platform,
         min_coverage: min_coverage,

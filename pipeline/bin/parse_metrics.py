@@ -1858,9 +1858,11 @@ def calculate_distance_matrices(samples_data, ref_info, min_cov, min_consensus_f
     )
 
 
-def parse_versions_files(versions_arg):
+def parse_versions_files(versions_arg, pipeline_version=None):
     """Parse tool: version pairs from process versions_*.yml files."""
     versions = {"python": sys.version.split()[0]}
+    if pipeline_version:
+        versions["viromics"] = str(pipeline_version)
     if versions_arg:
         for path in [p.strip() for p in versions_arg.split(",") if p.strip()]:
             if not os.path.exists(path):
@@ -2502,7 +2504,7 @@ def main():
             del s["full_depths"]
 
     run_config = load_run_config(args, min_consensus_depth)
-    software_versions = parse_versions_files(args.versions)
+    software_versions = parse_versions_files(args.versions, pipeline_version=run_config.get("pipeline_version"))
 
     report = {
         "schema_version": SCHEMA_VERSION,

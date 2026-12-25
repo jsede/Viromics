@@ -43,6 +43,7 @@
         "qc_thresholds"
       ],
       "properties": {
+        "pipeline_version": { "type": ["string", "null"] },
         "platform": { "type": "string" },
         "min_coverage": { "type": "integer", "minimum": 0 },
         "min_freq": { "type": "number", "minimum": 0.0, "maximum": 1.0 },

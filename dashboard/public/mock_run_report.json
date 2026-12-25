@@ -1,7 +1,8 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.1.0",
   "run_id": "RSV_RUN_2026-05-30",
   "run_config": {
+    "pipeline_version": "2.1.0",
     "run_id": "RSV_RUN_2026-05-30",
     "platform": "illumina",
     "min_coverage": 10,
@@ -12,6 +13,7 @@
     "min_base_qual": 20,
     "min_variant_qual": 20,
     "use_iupac": false,
+    "trim_terminal_ns": true,
     "reference": "mock_rsv_a_b.fasta",
     "qc_thresholds": {
       "pass_depth": 100,
@@ -23,10 +25,11 @@
     }
   },
   "software_versions": {
+    "viromics": "2.1.0",
     "bcftools": "1.25",
     "bwa": "0.7.19-r1273",
     "fastp": "1.4.0",
-    "python": "3.9.6",
+    "python": "3.12.16",
     "samtools": "1.25"
   },
   "min_coverage_threshold": 10,
@@ -342,6 +345,7 @@
       ]
     ]
   },
+  "control_contamination_alerts": [],
   "samples": [
     {
       "sample_id": "RSV-S001_A_Positive",

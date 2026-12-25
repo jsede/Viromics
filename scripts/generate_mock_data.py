@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate synthetic multi-strain RSV-A/B Viromics run report conforming to schema v2.0.0."""
+"""Generate synthetic multi-strain RSV-A/B Viromics run report conforming to schema v2.1.0."""
 
 import json
 import math
@@ -131,7 +131,7 @@ def _consensus_entry(ref_len, gc_pct, cons_seq, low_cov_intervals):
 
 
 def main():
-    print("Generating Multi-Strain RSV-A/B Mock Run Report (schema v2.0.0)...")
+    print(f"Generating Multi-Strain RSV-A/B Mock Run Report (schema v{parse_metrics.SCHEMA_VERSION})...")
     random.seed(42)
 
     ref_length = 15200
@@ -378,6 +378,7 @@ def main():
         "schema_version": parse_metrics.SCHEMA_VERSION,
         "run_id": "RSV_RUN_2026-05-30",
         "run_config": {
+            "pipeline_version": "2.1.0",
             "run_id": "RSV_RUN_2026-05-30",
             "platform": "illumina",
             "min_coverage": 10,
@@ -388,10 +389,12 @@ def main():
             "min_base_qual": 20,
             "min_variant_qual": 20,
             "use_iupac": False,
+            "trim_terminal_ns": True,
             "reference": "mock_rsv_a_b.fasta",
             "qc_thresholds": qc_thresholds,
         },
         "software_versions": {
+            "viromics": "2.1.0",
             "bcftools": "1.25",
             "bwa": "0.7.19-r1273",
             "fastp": "1.4.0",
@@ -406,6 +409,7 @@ def main():
         "distance_matrices_by_name": distance_matrices_by_name,
         "snp_distance_matrices": snp_distance_matrices,
         "compared_sites_matrices": compared_sites_matrices,
+        "control_contamination_alerts": [],
         "samples": samples,
     }
 

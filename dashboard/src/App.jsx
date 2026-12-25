@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useId } from 'react';
+import pkg from '../package.json';
 import {
   UploadCloud,
   Grid,
@@ -366,7 +367,12 @@ export default function App() {
   const passPct = reportData.samples.length > 0 ? Math.round((passingSamplesCount / reportData.samples.length) * 100) : 0;
 
   const platformLabel = runConfig.platform ? String(runConfig.platform).toUpperCase() : 'UNKNOWN';
-  const versionEntries = Object.entries(softwareVersions);
+  const reportPipelineVersion = runConfig.pipeline_version || softwareVersions.viromics || null;
+  const versionEntries = Object.entries(softwareVersions).sort(([a], [b]) => {
+    if (a === 'viromics') return -1;
+    if (b === 'viromics') return 1;
+    return a.localeCompare(b);
+  });
 
   return (
     <div className="min-h-screen pb-14 flex flex-col bg-[#F8F9FA]">
@@ -381,9 +387,9 @@ export default function App() {
                 </h1>
                 <span
                   className="text-[10px] py-0.5 px-1.5 rounded-[4px] bg-[#EAF3F5] text-[#0B4654] border border-[#B9D6DD] font-semibold font-mono leading-none"
-                  title={`Loaded report JSON schema v${reportData.schema_version || '1.0'}`}
+                  title={`Viromics Dashboard v${pkg.version} · Loaded report: ${reportPipelineVersion ? `pipeline v${reportPipelineVersion}, ` : ''}schema v${reportData.schema_version || '1.0'}`}
                 >
-                  schema v{reportData.schema_version || '1.0'}
+                  v{pkg.version}
                 </span>
               </div>
               <p className="text-[11px] text-[#6B7280] leading-tight mt-0.5">
@@ -396,6 +402,11 @@ export default function App() {
             <div className="hidden md:flex items-center gap-2 bg-[#F8F9FA] border border-[#E2E6EA] px-2.5 py-1.5 rounded-[4px] text-xs">
               <span className="text-[#6B7280]">Run:</span>
               <strong className="text-[#111827] font-mono font-semibold">{reportData.run_id}</strong>
+              {reportPipelineVersion && (
+                <span className="text-[10px] font-mono text-[#6B7280] border-l border-[#CBD2D9] pl-2">
+                  pipeline v{reportPipelineVersion}
+                </span>
+              )}
             </div>
 
             <a
@@ -1131,7 +1142,9 @@ export default function App() {
                             <span className="text-xs text-[#6B7280] font-mono">Report ID: {stableReportId}</span>
                           </div>
                           <div className="flex flex-col items-end text-right gap-1 text-xs">
-                            <span className="font-semibold text-[#111827]">Viromics ({platformLabel})</span>
+                            <span className="font-semibold text-[#111827]">
+                              Viromics {reportPipelineVersion ? `v${reportPipelineVersion} ` : ''}({platformLabel})
+                            </span>
                             <span className="text-[#4B5563] font-mono">Run ID: {reportData.run_id}</span>
                             <span className="text-[#6B7280] font-mono text-[11px]">
                               Schema v{reportData.schema_version || '1.0'} · Depth&ge;{minCovThreshold}x
