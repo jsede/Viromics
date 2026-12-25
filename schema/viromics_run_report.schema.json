@@ -155,6 +155,22 @@
         }
       }
     },
+    "control_contamination_alerts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["sample_id", "mapped_reads", "reasons"],
+        "properties": {
+          "sample_id": { "type": "string", "minLength": 1 },
+          "primary_reference": { "type": ["string", "null"] },
+          "mapped_reads": { "type": "integer", "minimum": 0 },
+          "callable_mean_depth": { "type": "number", "minimum": 0.0 },
+          "callable_breadth_min_cov": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+          "reasons": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
     "samples": {
       "type": "array",
       "items": {
@@ -174,6 +190,8 @@
         ],
         "properties": {
           "sample_id": { "type": "string", "minLength": 1 },
+          "is_control": { "type": "boolean" },
+          "control_status": { "type": ["string", "null"], "enum": ["CLEAN", "CONTAMINATION_ALERT", null] },
           "qc_status": { "type": "string", "enum": ["PASS", "WARN", "FAIL"] },
           "qc_reasons": {
             "type": "array",
@@ -265,7 +283,9 @@
                 "callable_breadth_min_cov": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
                 "qc_basis": { "type": "string", "enum": ["primer_bed", "amplicons_bed", "whole_contig"] },
                 "qc_status": { "type": "string", "enum": ["PASS", "WARN", "FAIL"] },
-                "qc_reasons": { "type": "array", "items": { "type": "string" } }
+                "qc_reasons": { "type": "array", "items": { "type": "string" } },
+                "consensus_deleted_bases": { "type": "integer", "minimum": 0 },
+                "ambiguous_n_count": { "type": "integer", "minimum": 0 }
               }
             }
           },
@@ -301,6 +321,14 @@
                 "type": { "type": "string" },
                 "aa_change": { "type": "string" },
                 "status": { "type": ["string", "null"] },
+                "sv_type": { "type": "string" },
+                "sv_len": { "type": "integer" },
+                "del_start": { "type": "integer", "minimum": 1 },
+                "del_end": { "type": "integer", "minimum": 1 },
+                "caller": { "type": "string" },
+                "tlen_shift": { "type": ["number", "null"] },
+                "near_primer": { "type": "boolean" },
+                "ambiguous_overlap": { "type": "boolean" },
                 "consequences": {
                   "type": "array",
                   "items": {
@@ -341,6 +369,8 @@
                 "internal_n_content": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
                 "internal_n_count": { "type": "integer", "minimum": 0 },
                 "terminal_n_count": { "type": "integer", "minimum": 0 },
+                "ambiguous_n_count": { "type": "integer", "minimum": 0 },
+                "omitted_unmapped": { "type": "boolean" },
                 "sequence": { "type": "string" }
               }
             }
@@ -374,6 +404,114 @@
                 "median_depth": { "type": "number", "minimum": 0.0 },
                 "percent_bases_above_threshold": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
                 "status": { "type": "string", "enum": ["pass", "fail"] }
+              }
+            }
+          },
+          "consensus_large_indels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["reference", "position", "del_start", "del_end", "length", "af", "depth"],
+              "properties": {
+                "svtype": { "type": "string", "enum": ["DEL", "INS"] },
+                "reference": { "type": "string" },
+                "position": { "type": "integer", "minimum": 1 },
+                "del_start": { "type": "integer", "minimum": 1 },
+                "del_end": { "type": "integer", "minimum": 1 },
+                "length": { "type": "integer", "minimum": 1 },
+                "af": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "depth": { "type": "integer", "minimum": 0 },
+                "ad_del": { "type": "integer", "minimum": 0 },
+                "ad_ins": { "type": "integer", "minimum": 0 },
+                "ad_ref": { "type": "integer", "minimum": 0 },
+                "adf": { "type": ["integer", "null"], "minimum": 0 },
+                "adr": { "type": ["integer", "null"], "minimum": 0 },
+                "tlen_shift": { "type": ["number", "null"] },
+                "interior_depth_ratio": { "type": ["number", "null"], "minimum": 0.0 },
+                "caller": { "type": "string" },
+                "near_primer": { "type": "boolean" }
+              }
+            }
+          },
+          "di_junctions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["reference", "position", "del_start", "del_end", "length", "af", "depth"],
+              "properties": {
+                "reference": { "type": "string" },
+                "position": { "type": "integer", "minimum": 1 },
+                "del_start": { "type": "integer", "minimum": 1 },
+                "del_end": { "type": "integer", "minimum": 1 },
+                "length": { "type": "integer", "minimum": 1 },
+                "af": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "depth": { "type": "integer", "minimum": 0 },
+                "filter": { "type": "string" }
+              }
+            }
+          },
+          "ambiguous_indel_regions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["reference", "start", "end", "combined_af", "competing_deletions"],
+              "properties": {
+                "reference": { "type": "string" },
+                "start": { "type": "integer", "minimum": 1 },
+                "end": { "type": "integer", "minimum": 1 },
+                "combined_af": { "type": "number", "minimum": 0.0 },
+                "depth": { "type": "integer", "minimum": 0 },
+                "competing_deletions": { "type": "array" },
+                "warning": { "type": "string" }
+              }
+            }
+          },
+          "ambiguous_mask_intervals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["reference", "start", "end"],
+              "properties": {
+                "reference": { "type": "string" },
+                "start": { "type": "integer", "minimum": 1 },
+                "end": { "type": "integer", "minimum": 1 }
+              }
+            }
+          },
+          "orphan_clip_warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["reference", "position", "side", "clipped_reads", "total_depth", "clip_fraction"],
+              "properties": {
+                "reference": { "type": "string" },
+                "position": { "type": "integer", "minimum": 1 },
+                "side": { "type": "string" },
+                "clipped_reads": { "type": "integer", "minimum": 0 },
+                "total_depth": { "type": "integer", "minimum": 0 },
+                "clip_fraction": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                "warning": { "type": "string" }
+              }
+            }
+          },
+          "tandem_duplications": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["reference", "start", "end", "length", "supporting_reads"],
+              "properties": {
+                "reference": { "type": "string" },
+                "start": { "type": "integer", "minimum": 1 },
+                "end": { "type": "integer", "minimum": 1 },
+                "length": { "type": "integer", "minimum": 1 },
+                "supporting_reads": { "type": "integer", "minimum": 0 },
+                "warning": { "type": "string" }
               }
             }
           }

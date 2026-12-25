@@ -986,7 +986,7 @@
         </div>
 
         <h3>1. Pipeline Environment &amp; Container Setup (Conda / Micromamba / Docker / Singularity)</h3>
-        <p>No manual environment build is required for standard runs: <code>-profile docker</code> and <code>-profile singularity</code> pull the prebuilt image <code>ghcr.io/jsede/viromics:2.0.2</code> automatically from GitHub Container Registry (GHCR), while <code>-profile conda</code> and <code>-profile micromamba</code> provision pinned tools from <code>pipeline/environment.yml</code>. Pass <code>--container_image</code> to point to a custom registry image, local Docker tag, or Singularity <code>.sif</code> file:</p>
+        <p>No manual environment build is required for standard runs: <code>-profile docker</code> and <code>-profile singularity</code> pull the prebuilt image <code>ghcr.io/jsede/viromics:2.1.0</code> automatically from GitHub Container Registry (GHCR), while <code>-profile conda</code> and <code>-profile micromamba</code> provision pinned tools from <code>pipeline/environment.yml</code>. Pass <code>--container_image</code> to point to a custom registry image, local Docker tag, or Singularity <code>.sif</code> file:</p>
 
         <div class="code-container">
           <div class="code-header">
@@ -994,14 +994,14 @@
             <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code># Default: Zero manual setup needed — just pass one of:
-#   -profile docker        (pulls ghcr.io/jsede/viromics:2.0.2 automatically)
-#   -profile singularity   (pulls ghcr.io/jsede/viromics:2.0.2 automatically)
+#   -profile docker        (pulls ghcr.io/jsede/viromics:2.1.0 automatically)
+#   -profile singularity   (pulls ghcr.io/jsede/viromics:2.1.0 automatically)
 #   -profile conda         (provisions pipeline/environment.yml)
 #   -profile micromamba    (provisions pipeline/environment.yml via micromamba)
 
 # Optional (local development): Build the container image locally from Dockerfile
-docker build -t viromics:2.0.2 .
-# Then run with: -profile docker --container_image viromics:2.0.2</code></pre>
+docker build -t viromics:2.1.0 .
+# Then run with: -profile docker --container_image viromics:2.1.0</code></pre>
         </div>
 
         <h3>2. Web Dashboard (Hosted or Local Build)</h3>
@@ -1242,6 +1242,42 @@ npm run dev
                 <td>When <code>true</code>, consensus calling outputs IUPAC ambiguity codes for biallelic SNPs within <code>[--min_iupac_freq 0.25, --max_iupac_freq 0.75)</code>.</td>
               </tr>
               <tr>
+                <td><code>--trim_terminal_ns</code></td>
+                <td>Boolean</td>
+                <td><code>true</code></td>
+                <td>Strip leading and trailing terminal <code>N</code> runs from consensus FASTA sequences while preserving internal <code>N</code> masks (GenBank/GISAID ready; leaves reference-coordinate metrics unaffected).</td>
+              </tr>
+              <tr>
+                <td><code>--enable_large_indel_calling</code></td>
+                <td>Boolean</td>
+                <td><code>true</code></td>
+                <td>Enable soft-clip &amp; <code>SA:Z:</code> split-read large deletion, large insertion, and DI-junction calling with separate mini-haplotype competitive re-scoring.</td>
+              </tr>
+              <tr>
+                <td><code>--min_large_indel_len</code> / <code>--max_large_indel_len</code></td>
+                <td>Int / Int</td>
+                <td><code>35</code> / <code>500</code></td>
+                <td>Deletion span (bp) eligible for consensus promotion and upper consensus length ceiling for both deletions and insertions (blocks dominant 1–6 kb cell-culture DI particles).</td>
+              </tr>
+              <tr>
+                <td><code>--min_large_ins_len</code></td>
+                <td>Integer</td>
+                <td><code>15</code></td>
+                <td>Minimum insertion size (bp) from pre-filtered <code>bcftools</code> calls triggering competitive local <code>REF</code> vs. <code>INS</code> haplotype re-scoring (rescues soft-clip-biased insertions such as 39-bp translocations).</td>
+              </tr>
+              <tr>
+                <td><code>--max_di_junction_len</code></td>
+                <td>Integer</td>
+                <td><code>8000</code></td>
+                <td>Upper junction span (bp) logged as informational <code>FILTER=DI_JUNCTION</code> records in VCF/JSON (never applied to consensus FASTA).</td>
+              </tr>
+              <tr>
+                <td><code>--min_large_indel_consensus_freq</code> / <code>--min_large_indel_reads</code></td>
+                <td>Float / Int</td>
+                <td><code>0.60</code> / <code>10</code></td>
+                <td>Strict majority AF and minimum supporting junction read count required to promote a large deletion to <code>consensus.vcf</code>.</td>
+              </tr>
+              <tr>
                 <td><code>--qc_pass_depth</code> / <code>--qc_pass_breadth</code> / <code>--qc_pass_max_n</code></td>
                 <td>Int / Float / Float</td>
                 <td><code>100</code> / <code>95.0</code> / <code>5.0</code></td>
@@ -1254,9 +1290,21 @@ npm run dev
                 <td>Configurable QC <code>WARN</code> thresholds evaluated on the callable target (depth, breadth %, internal N %).</td>
               </tr>
               <tr>
+                <td><code>--ntc_max_breadth</code> / <code>--ntc_max_depth</code> / <code>--ntc_max_mapped_reads</code></td>
+                <td>Float / Float / Int</td>
+                <td><code>5.0</code> / <code>5.0</code> / <code>500</code></td>
+                <td>Contamination ceilings for negative controls (<code>NTC*</code>/<code>BLANK*</code>/<code>NEG*</code> or <code>metadata.csv</code> <code>type=control</code>). Clean controls receive <code>PASS</code> (<code>CLEAN</code>); controls exceeding any ceiling fail with <code>CONTAMINATION_ALERT</code>.</td>
+              </tr>
+              <tr>
+                <td><code>--save_trimmed_fastq</code> / <code>--save_raw_bam</code></td>
+                <td>Boolean / Boolean</td>
+                <td><code>false</code> / <code>false</code></td>
+                <td>Opt-in publishing of trimmed FastQs and unclipped raw BAMs into <code>results/</code> (disabled by default to prevent exporting unmapped host reads; primer-trimmed viral BAMs are always published).</td>
+              </tr>
+              <tr>
                 <td><code>--container_image</code></td>
                 <td>String</td>
-                <td><code>'ghcr.io/jsede/viromics:2.0.2'</code></td>
+                <td><code>'ghcr.io/jsede/viromics:2.1.0'</code></td>
                 <td>Docker image tag or Singularity <code>.sif</code> path used with <code>-profile docker</code> or <code>-profile singularity</code>.</td>
               </tr>
               <tr>
@@ -1344,6 +1392,14 @@ npm run dev
             <label class="builder-checkbox">
               <input type="checkbox" id="builderGff" checked onchange="updateBuilderCommand()">
               Include GFF3 Annotation (<code>--gff</code>)
+            </label>
+            <label class="builder-checkbox">
+              <input type="checkbox" id="builderLargeIndels" checked onchange="updateBuilderCommand()">
+              Large Indel &amp; DI-RNA Guardrails (<code>--enable_large_indel_calling</code>)
+            </label>
+            <label class="builder-checkbox">
+              <input type="checkbox" id="builderTrimTerminalNs" checked onchange="updateBuilderCommand()">
+              Trim Terminal Ns (<code>--trim_terminal_ns</code>)
             </label>
             <label class="builder-checkbox" id="builderOntAdapterWrap" style="display:none;">
               <input type="checkbox" id="builderOntTrimAdapters" onchange="updateBuilderCommand()">
@@ -1454,7 +1510,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
           </div>
           <div class="card">
             <div class="card-title">6. AGGREGATE_METRICS</div>
-            <p><strong>Tools:</strong> parse_metrics.py + Schema v2.0.0<br>
+            <p><strong>Tools:</strong> parse_metrics.py + Schema v2.1.0<br>
             Annotates variants with GFF3 &amp; staged curated frameshift models, computes callable-target QC tiers, indel-safe low-coverage intervals, pairwise SNP distances, tool provenance (<code>versions.yml</code>), and validates against <code>schema/viromics_run_report.schema.json</code>.</p>
           </div>
         </div>
@@ -1504,13 +1560,21 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
           </table>
         </div>
 
-        <h3>Haploid Genome Biology &amp; Subclonal Decoupling</h3>
-        <p>Viral genomes (e.g. coronaviruses, flaviviruses, paramyxoviruses) exist as haploid populations. To capture true intra-host subclonal variants (e.g. Illumina <code>AF &ge; 0.20</code>) without distorting consensus sequences, Viromics runs diploid likelihood calling followed by <code>bcftools norm -m -any</code> and strictly decouples the reported VCF from the consensus VCF: haploid consensus applies only major alleles (<code>AF &ge; --min_consensus_freq</code>, default <code>0.50</code>), while <code>--use_iupac</code> restricts IUPAC ambiguity codes to mixed biallelic SNPs within <code>[--min_iupac_freq, --max_iupac_freq)</code> and keeps indels major-allele only.</p>
+        <h3>Haploid Genome Biology, Subclonal Decoupling &amp; Split-Allele Ambiguity Masking</h3>
+        <p>Viral genomes (e.g. coronaviruses, flaviviruses, paramyxoviruses) exist as haploid populations. To capture true intra-host subclonal variants (e.g. Illumina <code>AF &ge; 0.20</code>) without distorting consensus sequences, Viromics runs <code>bcftools mpileup -A --ns UNMAP,SECONDARY,QCFAIL,DUP,SUPPLEMENTARY</code> (including anomalous/non-<code>0x2</code> pairs so <code>mpileup</code> inspects the exact same read set as <code>samtools depth -G 0xF04</code>), calls diploid likelihoods followed by <code>bcftools norm -m -any</code>, and strictly decouples the reported VCF from the consensus VCF: haploid consensus applies only major alleles (<code>AF &ge; --min_consensus_freq</code>, default <code>0.50</code>), while <code>--use_iupac</code> restricts IUPAC ambiguity codes to mixed biallelic SNPs within <code>[--min_iupac_freq, --max_iupac_freq)</code> and keeps indels major-allele only. Whenever a high-depth position has <code>REF_freq &lt; min_consensus_freq</code> and no single <code>ALT</code> reaches consensus (or competing deletions leave WT &lt; <code>min_consensus_freq</code>), <code>prepare_consensus_vcf.py</code> writes it to a separate <code>ambiguity_mask.bed</code> merged only at <code>bcftools consensus -m</code>—preventing silent reference bias while keeping high-depth ambiguous sites separate from low-coverage dropouts (tracked in <code>ambiguous_n_count</code> and excluded from pairwise SNP distance comparisons).</p>
 
-        <h3>Deletion Protection in Depth Masking</h3>
+        <h3>Symmetrical Negative Control (NTC) QC &amp; Clean Consensus FASTAs</h3>
+        <p>Samples identified as negative controls (via <code>NTC*</code>/<code>BLANK*</code>/<code>NEG*</code>/<code>SynthNTC</code> naming or <code>type=control</code> / <code>host=control</code> in <code>metadata.csv</code>) are evaluated against explicit contamination ceilings (<code>--ntc_max_breadth 5.0</code>, <code>--ntc_max_depth 5.0</code>, <code>--ntc_max_mapped_reads 500</code>): clean controls receive <code>PASS</code> (<code>control_status: "CLEAN"</code>), while contaminated controls trigger <code>FAIL</code> with <code>CONTAMINATION_ALERT</code> (surfaced as a top-level alert banner in the dashboard). Controls are always excluded from <code>viromics_consensus_pass.fasta</code> and phylogenetic tree reconstruction. For every sample, <code>clean_consensus_fasta.py</code> omits 0-coverage / 100%-<code>N</code> ghost contigs (emitting a 0-byte FASTA on completely empty samples for Nextflow channel safety), strips leading/trailing terminal <code>N</code>s when <code>--trim_terminal_ns true</code> (default), and emits clean headers (<code>&gt;sample_id reference=ref_id</code> on single-reference runs, <code>&gt;sample_id_ref_id</code> on multi-reference panels).</p>
+
+        <h3>Deletion Protection &amp; Large Indel / DI-RNA Guardrails</h3>
         <p>
-          Standard depth calculations can mistake true biological deletions (e.g. spike 69-70del) for sequencing failures. Viromics executes <code>samtools depth -aa -J -Q -q -G 0xF04</code> synced to the exact MAPQ and BaseQ filters of <code>VARIANT_CALL</code>, where <code>-J</code> incorporates reads spanning deletion junctions so authentic deletions are never masked as <code>N</code> while low-MAPQ cross-mappings are excluded.
+          Standard depth calculations can mistake true biological deletions (e.g. spike 69-70del or 154-bp alphavirus 3' UTR deletions) for sequencing failures. Viromics runs <code>samtools depth -aa -J -Q -q -G 0xF04</code> synced to the exact MAPQ and BaseQ filters of <code>VARIANT_CALL</code>, and supplements CIGAR calling with <code>detect_large_indels.py</code> (<code>--enable_large_indel_calling true</code>):
         </p>
+        <ul>
+          <li><strong>Competitive Mini-Haplotype Re-Scoring (Deletions &amp; Insertions):</strong> Soft-clip and <code>SA:Z:</code> split-read deletion junctions (<code>35–500 bp</code> by default) require bidirectional clip support, both strands (<code>ADF &gt; 0</code> and <code>ADR &gt; 0</code>), verified interior non-deletion depth depletion (rejecting intragenic transpositions whose intervening bases remain intact), and separate alignment against <code>REF</code> and each candidate <code>DEL<sub>i</sub></code> mini-haplotype (<code>&Delta;AS &ge; 5</code>, extending &ge; 10 bp past microhomology flanks). Candidate insertions (<code>--min_large_ins_len 15</code> up to <code>--max_large_indel_len 500</code> bp) discovered in the pre-filtered <code>bcftools</code> output—including soft-clip/read-position-biased insertions (<code>IDV &ge; min_coverage</code>, <code>IMF &ge; 0.05</code>, and <code>SCBZ &le; -3</code> or <code>RPBZ &le; -3</code>)—are competitively re-scored against local <code>REF</code> vs. <code>INS<sub>i</sub></code> mini-haplotypes using all overlapping primary &amp; soft-clipped reads with exact left/right junction normalization (<code>(ins_left + ins_right) / 2</code>) and simultaneous multi-allele competition for stacked insertions (<code>CALLER=ins_haplotype_rescore</code>).</li>
+          <li><strong>Cell-Culture DI-Particle Ceiling:</strong> Deletions exceeding <code>--max_large_indel_len</code> (default <code>500 bp</code>, up to <code>--max_di_junction_len 8000 bp</code>) are blocked from consensus FASTA across both Illumina and ONT and logged as informational <code>FILTER=DI_JUNCTION</code> records.</li>
+          <li><strong>Stacked / Competing Deletions &amp; Repeat Bleed:</strong> Distinct overlapping breakpoints are never merged; if competing alleles sum to &ge; <code>--min_large_indel_consensus_freq</code> (<code>0.60</code>) with no single strict majority, neither enters consensus and an <code>AMBIGUOUS_OVERLAPPING_DEL</code> warning is emitted. For promoted consensus large deletions, spurious interior repeat-bleed SNPs are stripped from <code>consensus.vcf</code>, deleted coordinates are subtracted from <code>low_coverage_mask.bed</code> and excluded from internal N-dropout / breadth penalties, and informational warnings are logged for high-frequency tandem duplications or &ge; 30% orphan soft-clip pileups.</li>
+        </ul>
       </section>
 
       <!-- Section: Curated Frameshift Models -->
@@ -1612,31 +1676,43 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
         <div class="code-container">
           <div class="code-header"><span>Output Directory Hierarchy</span></div>
           <pre><code>results/
-├── viromics_run_report.json       <-- Consolidated run report (for Dashboard)
+├── viromics_run_report.json                  <-- Consolidated run report (for app.viromics.group)
+├── viromics_qc_summary.tsv                   <-- Flat cohort QC &amp; negative-control summary table
+├── viromics_variants.tsv                     <-- Flat cohort variant table with AA consequences
+├── viromics_consensus_pass.fasta             <-- Non-control PASS consensus genomes (submission-ready)
+├── viromics_consensus_all.fasta              <-- All non-empty consensus genomes (+ per-ref FASTAs on multi-ref panels)
 ├── pipeline_info/
-│   ├── execution_report.html       <-- Nextflow run duration, RAM, CPU report
-│   └── execution_timeline.html     <-- Process execution timeline chart
+│   ├── execution_report.html                 <-- Nextflow run duration, RAM, CPU report
+│   └── execution_timeline.html               <-- Process execution timeline chart
 └── [sample_id]/
     ├── qc/
-    │   ├── [sample_id]_fastp.json  <-- Read filtering statistics and Q30 rates
-    │   ├── [sample_id]_fastp.html  <-- Interactive HTML quality report
-    │   └── [sample_id]_trimmed*.fq <-- Cleaned FASTQ reads
+    │   ├── [sample_id]_fastp.json            <-- Read filtering statistics and Q30 rates
+    │   ├── [sample_id]_fastp.html            <-- Interactive HTML quality report
+    │   └── ([sample_id]_trimmed*.fq.gz)      <-- Opt-in only (--save_trimmed_fastq true)
     ├── alignment/
-    │   ├── [sample_id]_raw.bam     <-- Raw aligned reads
-    │   ├── [sample_id]_trimmed.bam <-- Primer-clipped, coordinate-sorted BAM
+    │   ├── ([sample_id]_raw.bam)             <-- Opt-in only (--save_raw_bam true)
+    │   ├── [sample_id]_trimmed.bam           <-- Viral-mapped, primer-clipped, coordinate-sorted BAM
     │   └── [sample_id]_trimmed.bam.bai
     ├── variants/
-    │   ├── [sample_id].vcf           <-- Reported VCF (with VAF & CONSENSUS/SUBCLONAL tags)
-    │   └── [sample_id]_consensus.vcf <-- Decoupled consensus-eligible VCF
+    │   ├── [sample_id].vcf                   <-- Reported VCF (with VAF &amp; CONSENSUS/SUBCLONAL tags)
+    │   ├── [sample_id].vcf.gz (.tbi)         <-- bgzip + tabix indexed VCF for IGV / bcftools
+    │   ├── [sample_id]_consensus.vcf         <-- Decoupled consensus-eligible VCF
+    │   ├── [sample_id]_ambiguity_mask.bed    <-- High-depth unresolved / split-allele N-mask intervals
+    │   └── [sample_id]_large_indels.json     <-- Large indel, DI_JUNCTION &amp; structural clip diagnostics
     └── consensus/
-        └── [sample_id]_consensus.fasta <-- Assembled FASTA genome (low-depth masked with N)</code></pre>
+        └── [sample_id]_consensus.fasta       <-- Clean consensus FASTA (ghost contigs omitted, terminal Ns trimmed)</code></pre>
+        </div>
+
+        <div class="callout callout-info" style="margin-top: 1rem;">
+          <div class="callout-title">Scope Boundaries &amp; v2.2 Roadmap</div>
+          <p>Viromics targets single-genome and multi-strain panel viral amplicon WGS. Multi-segment viral QC aggregation (<code>--reference_mode segmented</code> for Influenza / rotavirus / bunyaviruses), opt-in PCR duplicate marking (<code>--mark_duplicates</code> for shotgun/capture libraries), optional ONT <code>Clair3</code> variant calling, and de novo assembly fallback for hyper-divergent isolates are planned for <strong>v2.2</strong>.</p>
         </div>
       </section>
 
       <!-- Section: JSON Schema -->
       <section id="json-schema">
         <h2>13. Run Report JSON Anatomy</h2>
-        <p>The <code>viromics_run_report.json</code> contract is formally defined in <code>schema/viromics_run_report.schema.json</code> (v2.0.0) and validated by <code>validate_report_schema()</code> in <code>parse_metrics.py</code>. Key fields include:</p>
+        <p>The <code>viromics_run_report.json</code> contract is formally defined in <code>schema/viromics_run_report.schema.json</code> (v2.1.0, backwards-compatible with v2.0.0) and validated by <code>validate_report_schema()</code> in <code>parse_metrics.py</code>. Key fields include:</p>
 
         <div class="table-wrapper">
           <table>
@@ -1651,7 +1727,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
               <tr>
                 <td><code>schema_version</code> / <code>run_id</code></td>
                 <td>String</td>
-                <td>Schema version (<code>"2.0.0"</code>) and deterministic run identifier.</td>
+                <td>Schema version (<code>"2.1.0"</code>) and deterministic run identifier.</td>
               </tr>
               <tr>
                 <td><code>run_config</code> / <code>software_versions</code></td>
@@ -1674,9 +1750,9 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
                 <td>Fractional divergence (<code>float | null</code>), raw integer SNP differences, and mutually covered site counts per reference (keyed by <code>distance_matrix_order</code> and <code>distance_matrices_by_name</code>).</td>
               </tr>
               <tr>
-                <td><code>samples[].qc_status</code> / <code>qc_reasons</code> / <code>primary_reference</code></td>
-                <td>String / Array</td>
-                <td>Sample QC tier (<code>PASS</code>/<code>WARN</code>/<code>FAIL</code>) on the highest-coverage contig, reason codes, and primary reference name.</td>
+                <td><code>samples[].qc_status</code> / <code>qc_reasons</code> / <code>is_control</code> / <code>control_status</code></td>
+                <td>String / Array / Bool</td>
+                <td>Sample QC tier (<code>PASS</code>/<code>WARN</code>/<code>FAIL</code>) on the highest-coverage contig, reason codes, primary reference name, negative-control flag, and control status (<code>CLEAN</code> / <code>CONTAMINATION_ALERT</code>; also surfaced in top-level <code>control_contamination_alerts[]</code>).</td>
               </tr>
               <tr>
                 <td><code>samples[].qc</code></td>
@@ -1686,12 +1762,12 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
               <tr>
                 <td><code>samples[].coverage[ref]</code></td>
                 <td>Object</td>
-                <td>Whole-contig &amp; callable-target depth/breadth (<code>callable_mean_depth</code>, <code>callable_breadth_min_cov</code>, <code>qc_basis</code>, <code>qc_status</code>), binned <code>coverage_profile</code>, and reference-coordinate <code>low_coverage_intervals</code>.</td>
+                <td>Whole-contig &amp; callable-target depth/breadth (<code>callable_mean_depth</code>, <code>callable_breadth_min_cov</code>, <code>qc_basis</code>, <code>qc_status</code>), binned <code>coverage_profile</code>, reference-coordinate <code>low_coverage_intervals</code>, and high-depth <code>ambiguous_n_count</code>.</td>
               </tr>
               <tr>
                 <td><code>samples[].consensus[ref]</code></td>
                 <td>Object</td>
-                <td>Contains <code>length</code>, <code>gc_content</code>, whole-contig <code>n_content</code>, callable-target <code>internal_n_content</code>/<code>internal_n_count</code>/<code>terminal_n_count</code>, and <code>sequence</code>.</td>
+                <td>Contains <code>length</code>, <code>gc_content</code>, whole-contig <code>n_content</code>, callable-target <code>internal_n_content</code>/<code>internal_n_count</code>/<code>ambiguous_n_count</code>/<code>terminal_n_count</code>, <code>omitted_unmapped</code>, and <code>sequence</code>.</td>
               </tr>
               <tr>
                 <td><code>samples[].variants[]</code></td>
@@ -1706,7 +1782,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
       <!-- Section: Web Dashboard Guide -->
       <section id="dashboard-guide">
         <h2>14. Interactive Web Dashboard Guide</h2>
-        <p>Launch the hosted client-side dashboard at <a href="https://app.viromics.group" target="_blank" rel="noopener noreferrer"><strong>app.viromics.group</strong></a> (or run it locally from <code>dashboard/</code>). The React application is fully driven by <code>viromics_run_report.json</code> (v2.0.0 schema with graceful v1 fallback), reading <code>run_config</code>, <code>qc_thresholds</code>, and <code>software_versions</code> dynamically across 5 integrated analytical views:</p>
+        <p>Launch the hosted client-side dashboard at <a href="https://app.viromics.group" target="_blank" rel="noopener noreferrer"><strong>app.viromics.group</strong></a> (or run it locally from <code>dashboard/</code>). The React application is fully driven by <code>viromics_run_report.json</code> (v2.1.0 schema with backwards-compatible v2.0.0 and v1 fallback), reading <code>run_config</code>, <code>qc_thresholds</code>, and <code>software_versions</code> dynamically across 5 integrated analytical views:</p>
 
         <div class="card-grid">
           <div class="card">
@@ -1715,7 +1791,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
           </div>
           <div class="card">
             <div class="card-title">2. Sample Details</div>
-            <p>Granular sample inspection featuring an interactive Recharts depth profile with clean decade log ticks and internal dropout shading (<code>&lt;ReferenceArea /&gt;</code>), an <strong>Amplicon Panel QC</strong> bar chart and sortable table, a staggered multi-track SVG Gene Map with consequence-colored lollipops, sample FASTA &amp; SVG exports, and a searchable variant table with deduplicated <code>consequences[]</code>, Consensus/Subclonal badges, and RFC-4180 CSV export.</p>
+            <p>Granular sample inspection featuring an interactive Recharts depth profile with clean decade log ticks, consensus deletion/insertion &amp; DI-RNA/ambiguous-overlap banners, internal dropout shading (<code>&lt;ReferenceArea /&gt;</code>), an <strong>Amplicon Panel QC</strong> bar chart and sortable table, a staggered multi-track SVG Gene Map with consequence-colored lollipops, sample FASTA &amp; SVG exports, and a searchable variant table with compact HGVS formatting (<code>&ge; 8 bp</code>), insertion sequence stubs, click-to-expand anchor-stripped sequence drawers with one-click copy, deduplicated <code>consequences[]</code>, Consensus/Subclonal badges, and full-allele RFC-4180 CSV export.</p>
           </div>
           <div class="card">
             <div class="card-title">3. Mutational Sharing</div>
@@ -1727,7 +1803,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
           </div>
           <div class="card">
             <div class="card-title">5. Genomics Report Card</div>
-            <p>Printable clinical epidemiology report card with multi-page PDF pagination, explicit overall QC verdict badge, deterministic sample/run provenance, and Consensus/Subclonal mutations with clean light-mode print styling.</p>
+            <p>Printable clinical epidemiology report card with multi-page PDF pagination, explicit overall QC verdict badge, deterministic sample/run provenance, structural junction &amp; DI-RNA summary, compact HGVS variant formatting with a Consensus Inserted Sequences footnote, and clean light-mode print styling.</p>
           </div>
         </div>
 
@@ -1864,6 +1940,8 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
       const useIupac = document.getElementById('builderIupac').checked;
       const hasPrimers = document.getElementById('builderPrimers').checked;
       const hasGff = document.getElementById('builderGff').checked;
+      const enableLargeIndels = document.getElementById('builderLargeIndels').checked;
+      const trimTerminalNs = document.getElementById('builderTrimTerminalNs') ? document.getElementById('builderTrimTerminalNs').checked : true;
       const ontTrimAdapters = document.getElementById('builderOntTrimAdapters').checked;
 
       const lines = [
@@ -1899,6 +1977,12 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
       }
       if (useIupac) {
         lines.push('--use_iupac');
+      }
+      if (!enableLargeIndels) {
+        lines.push('--enable_large_indel_calling false');
+      }
+      if (!trimTerminalNs) {
+        lines.push('--trim_terminal_ns false');
       }
 
       lines.push(`--outdir results/${platform}_run`);

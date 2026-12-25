@@ -49,17 +49,30 @@ def helpMessage() {
       --use_iupac           Output IUPAC ambiguity codes for mixed biallelic SNPs in consensus (default: false)
       --min_iupac_freq      Lower AF bound (inclusive) for IUPAC SNP coding (default: 0.25)
       --max_iupac_freq      Upper AF bound (exclusive) for IUPAC SNP coding (default: 0.75)
+      --trim_terminal_ns    Strip leading/trailing terminal N runs from consensus FASTA (default: true)
+      --enable_large_indel_calling     Enable soft-clip/SA large indel & DI-junction calling (default: true)
+      --min_large_indel_len            Minimum large deletion length in bp (default: 35)
+      --min_large_ins_len              Minimum large insertion length in bp for haplotype re-scoring (default: 15)
+      --max_large_indel_len            Hard ceiling in bp for consensus indels; blocks DI particles (default: 500)
+      --max_di_junction_len            Maximum junction span logged as informational DI_JUNCTION (default: 8000)
+      --min_large_indel_consensus_freq Strict majority AF required for consensus large deletion promotion (default: 0.60)
+      --min_large_indel_reads          Minimum supporting junction reads for large indel calls (default: 10)
       --qc_pass_depth       QC PASS min mean depth on callable target (default: 100)
       --qc_pass_breadth     QC PASS min callable breadth % at min_coverage (default: 95.0)
       --qc_pass_max_n       QC PASS max internal N % (default: 5.0)
       --qc_warn_depth       QC WARN min mean depth on callable target (default: 25)
       --qc_warn_breadth     QC WARN min callable breadth % at min_coverage (default: 80.0)
       --qc_warn_max_n       QC WARN max internal N % (default: 10.0)
-      --container_image     Container image tag or Singularity .sif path (default: 'ghcr.io/jsede/viromics:2.0.2')
+      --ntc_max_breadth     Negative control max callable breadth % before CONTAMINATION_ALERT (default: 5.0)
+      --ntc_max_depth       Negative control max callable mean depth before CONTAMINATION_ALERT (default: 5.0)
+      --ntc_max_mapped_reads Negative control max MAPQ-filtered mapped reads before CONTAMINATION_ALERT (default: 500)
+      --container_image     Container image tag or Singularity .sif path (default: 'ghcr.io/jsede/viromics:2.1.0')
       --max_cpus            Maximum CPUs permitted per process (default: 16)
       --max_memory          Maximum memory permitted per process (default: '32.GB')
       --max_time            Maximum wall-clock time permitted per process (default: '24.h')
       --outdir              Directory to write results to (default: './results')
+      --save_trimmed_fastq  Publish trimmed FastQ files to results/ (default: false)
+      --save_raw_bam        Publish unclipped raw BAM files to results/ (default: false)
     """
 }
 
@@ -247,6 +260,17 @@ workflow {
     def max_mpileup_depth = (params.max_mpileup_depth != null) ? (params.max_mpileup_depth as int) : 100000
     def downsample_seed = (params.downsample_seed != null) ? (params.downsample_seed as int) : 42
     def use_iupac = (params.use_iupac in [true, 'true', 'True', 'TRUE'])
+    def trim_terminal_ns = (params.trim_terminal_ns == null) ? true : (params.trim_terminal_ns in [true, 'true', 'True', 'TRUE'])
+    def save_trimmed_fastq = (params.save_trimmed_fastq in [true, 'true', 'True', 'TRUE'])
+    def save_raw_bam = (params.save_raw_bam in [true, 'true', 'True', 'TRUE'])
+
+    def enable_large_indel_calling = (params.enable_large_indel_calling == null) ? true : (params.enable_large_indel_calling in [true, 'true', 'True', 'TRUE'])
+    def min_large_indel_len = (params.min_large_indel_len != null) ? (params.min_large_indel_len as int) : 35
+    def min_large_ins_len = (params.min_large_ins_len != null) ? (params.min_large_ins_len as int) : 15
+    def max_large_indel_len = (params.max_large_indel_len != null) ? (params.max_large_indel_len as int) : 500
+    def max_di_junction_len = (params.max_di_junction_len != null) ? (params.max_di_junction_len as int) : 8000
+    def min_large_indel_consensus_freq = (params.min_large_indel_consensus_freq != null) ? (params.min_large_indel_consensus_freq as double) : 0.60d
+    def min_large_indel_reads = (params.min_large_indel_reads != null) ? (params.min_large_indel_reads as int) : 10
 
     def qc_pass_depth = (params.qc_pass_depth != null) ? (params.qc_pass_depth as int) : 100
     def qc_pass_breadth = (params.qc_pass_breadth != null) ? (params.qc_pass_breadth as double) : 95.0d
@@ -254,9 +278,24 @@ workflow {
     def qc_warn_depth = (params.qc_warn_depth != null) ? (params.qc_warn_depth as int) : 25
     def qc_warn_breadth = (params.qc_warn_breadth != null) ? (params.qc_warn_breadth as double) : 80.0d
     def qc_warn_max_n = (params.qc_warn_max_n != null) ? (params.qc_warn_max_n as double) : 10.0d
+    def ntc_max_breadth = (params.ntc_max_breadth != null) ? (params.ntc_max_breadth as double) : 5.0d
+    def ntc_max_depth = (params.ntc_max_depth != null) ? (params.ntc_max_depth as double) : 5.0d
+    def ntc_max_mapped_reads = (params.ntc_max_mapped_reads != null) ? (params.ntc_max_mapped_reads as int) : 500
 
     if (min_iupac_freq < 0 || min_iupac_freq >= max_iupac_freq || max_iupac_freq > 1) {
         error "Invalid IUPAC frequency bounds: require 0 <= min_iupac_freq (${min_iupac_freq}) < max_iupac_freq (${max_iupac_freq}) <= 1."
+    }
+    if (min_large_indel_len < 15 || min_large_indel_len > max_large_indel_len || max_large_indel_len > max_di_junction_len) {
+        error "Invalid large indel bounds: require 15 <= min_large_indel_len (${min_large_indel_len}) <= max_large_indel_len (${max_large_indel_len}) <= max_di_junction_len (${max_di_junction_len})."
+    }
+    if (min_large_ins_len < 10 || min_large_ins_len > max_large_indel_len) {
+        error "Invalid large insertion bounds: require 10 <= min_large_ins_len (${min_large_ins_len}) <= max_large_indel_len (${max_large_indel_len})."
+    }
+    if (min_large_indel_consensus_freq < 0.5 || min_large_indel_consensus_freq > 1.0) {
+        error "Invalid min_large_indel_consensus_freq (${min_large_indel_consensus_freq}): require 0.5 <= value <= 1.0."
+    }
+    if (min_large_indel_reads < 1) {
+        error "Invalid min_large_indel_reads (${min_large_indel_reads}): require >= 1."
     }
     if (qc_warn_depth < 0 || qc_pass_depth < qc_warn_depth) {
         error "Invalid QC depth thresholds: require 0 <= qc_warn_depth (${qc_warn_depth}) <= qc_pass_depth (${qc_pass_depth})."
@@ -290,12 +329,15 @@ workflow {
     log.info "Disable BAQ (-B)    : ${disable_baq}"
     log.info "Max Mpileup Depth   : ${max_mpileup_depth} (seed: ${downsample_seed})"
     log.info "Use IUPAC           : ${use_iupac} (band: [${min_iupac_freq}, ${max_iupac_freq}))"
+    log.info "Trim Terminal Ns    : ${trim_terminal_ns}"
+    log.info "Large Indel Calling : ${enable_large_indel_calling} (DEL ${min_large_indel_len}-${max_large_indel_len} bp, INS ${min_large_ins_len}-${max_large_indel_len} bp; DI <= ${max_di_junction_len} bp; DEL AF >= ${min_large_indel_consensus_freq}, reads >= ${min_large_indel_reads})"
     log.info "QC Tiers (PASS/WARN): depth>=${qc_pass_depth}/${qc_warn_depth}, breadth>=${qc_pass_breadth}%/${qc_warn_breadth}%, maxN<=${qc_pass_max_n}%/${qc_warn_max_n}%"
+    log.info "NTC Ceilings        : breadth<=${ntc_max_breadth}%, depth<=${ntc_max_depth}x, mapped_reads<=${ntc_max_mapped_reads}"
     if (params.platform == 'ont') {
         log.info "ONT Mean Qual / Len : >= Q${ont_min_mean_qual}, len >= ${ont_min_length} (max: ${ont_max_length ?: 'unlimited'}), trim_adapters=${ont_trim_adapters}"
         log.info "ONT mpileup config  : ${ont_mpileup_config ?: 'none'}"
     }
-    log.info "OutDir              : ${params.outdir}"
+    log.info "OutDir              : ${params.outdir} (save_trimmed_fastq=${save_trimmed_fastq}, save_raw_bam=${save_raw_bam})"
     
     // Define input channels
     if (params.sample_sheet) {
@@ -376,7 +418,10 @@ workflow {
     VARIANT_CALL(
         PRIMER_TRIM.out.trimmed_bam,
         ref_ch,
+        primer_bed_ch,
+        primer_tolerance,
         min_coverage,
+        min_consensus_depth,
         min_freq,
         min_map_qual,
         min_base_qual,
@@ -389,13 +434,22 @@ workflow {
         min_iupac_freq,
         max_iupac_freq,
         params.platform,
-        ont_mpileup_config
+        ont_mpileup_config,
+        enable_large_indel_calling,
+        min_large_indel_len,
+        min_large_ins_len,
+        max_large_indel_len,
+        max_di_junction_len,
+        min_large_indel_consensus_freq,
+        min_large_indel_reads
     )
     
-    // Join BAMs and consensus-filtered VCFs on sample_id so subclonal alleles never leak into haploid consensus
-    consensus_input_ch = PRIMER_TRIM.out.trimmed_bam.join(VARIANT_CALL.out.consensus_vcf)
+    // Join BAMs, consensus-filtered VCFs, and split-allele ambiguity masks on sample_id
+    consensus_input_ch = PRIMER_TRIM.out.trimmed_bam
+        .join(VARIANT_CALL.out.consensus_vcf)
+        .join(VARIANT_CALL.out.ambiguity_mask)
     
-    CONSENSUS_GEN(consensus_input_ch, ref_ch, min_consensus_depth, min_map_qual, min_base_qual, use_iupac)
+    CONSENSUS_GEN(consensus_input_ch, ref_ch, min_consensus_depth, min_map_qual, min_base_qual, use_iupac, trim_terminal_ns)
     
     // Select one deterministic versions_*.yml per process (lexicographically first sample_id) so -resume caches AGGREGATE_METRICS
     ch_versions = FASTQ_QC.out.versions.toSortedList { a, b -> a[0] <=> b[0] }.filter { it && it[0] != null && it[0].size() > 1 && it[0][1] != null }.map { it[0][1] }
@@ -432,6 +486,16 @@ workflow {
         use_iupac: use_iupac,
         min_iupac_freq: min_iupac_freq,
         max_iupac_freq: max_iupac_freq,
+        trim_terminal_ns: trim_terminal_ns,
+        save_trimmed_fastq: save_trimmed_fastq,
+        save_raw_bam: save_raw_bam,
+        enable_large_indel_calling: enable_large_indel_calling,
+        min_large_indel_len: min_large_indel_len,
+        min_large_ins_len: min_large_ins_len,
+        max_large_indel_len: max_large_indel_len,
+        max_di_junction_len: max_di_junction_len,
+        min_large_indel_consensus_freq: min_large_indel_consensus_freq,
+        min_large_indel_reads: min_large_indel_reads,
         reference: file(params.reference).name,
         gff: params.gff ? file(params.gff).name : null,
         primer_bed: params.primer_bed ? file(params.primer_bed).name : null,
@@ -446,7 +510,10 @@ workflow {
             pass_max_n: qc_pass_max_n,
             warn_depth: qc_warn_depth,
             warn_breadth: qc_warn_breadth,
-            warn_max_n: qc_warn_max_n
+            warn_max_n: qc_warn_max_n,
+            ntc_max_breadth: ntc_max_breadth,
+            ntc_max_depth: ntc_max_depth,
+            ntc_max_mapped_reads: ntc_max_mapped_reads
         ]
     ]
     def run_config_json = groovy.json.JsonOutput.toJson(run_config_map)
@@ -456,6 +523,7 @@ workflow {
     trimmed_bams = PRIMER_TRIM.out.trimmed_bam.flatMap { tuple -> [tuple[1], tuple[2]] }.toSortedList { a, b -> a.name <=> b.name }
     sample_vcfs = VARIANT_CALL.out.vcf.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
     sample_consensuses = CONSENSUS_GEN.out.consensus.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
+    sample_large_indels = VARIANT_CALL.out.large_indels_json.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
     
     AGGREGATE_METRICS(
         run_id,
@@ -463,6 +531,7 @@ workflow {
         trimmed_bams,
         sample_vcfs,
         sample_consensuses,
+        sample_large_indels,
         ref_ch,
         gff_ch,
         primer_bed_ch,
@@ -482,6 +551,9 @@ workflow {
         qc_pass_max_n,
         qc_warn_depth,
         qc_warn_breadth,
-        qc_warn_max_n
+        qc_warn_max_n,
+        ntc_max_breadth,
+        ntc_max_depth,
+        ntc_max_mapped_reads
     )
 }

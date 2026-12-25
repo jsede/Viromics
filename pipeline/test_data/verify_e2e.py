@@ -183,10 +183,29 @@ def main():
         assert ins370["is_consensus"] is False, f"Subclonal 370 T>TA must NOT be consensus: {ins370}"
         assert 0.20 <= ins370["frequency"] < 0.50, f"Unexpected frequency for 370 T>TA: {ins370['frequency']}"
 
-    # Consensus FASTA preserves clonal 6-bp del (1424 bp) & clonal SNP, excludes 370 +A insertion, zero N across deletion
+    # Consensus FASTA preserves clonal 6-bp del & clonal SNP, excludes 370 +A insertion, zero internal Ns,
+    # and strips 50 bp terminal primer Ns (--trim_terminal_ns true -> 1424 - 50 = 1374 bp)
     pos_cons = pos_s["consensus"][ref_name]
-    assert pos_cons["length"] == 1424, f"SynthPos consensus expected 1424 bp (-6 bp del, no +1 ins), got {pos_cons['length']}"
+    assert pos_cons["length"] == 1374, f"SynthPos consensus expected 1374 bp (-6 bp del, -50 bp terminal Ns trimmed), got {pos_cons['length']}"
     assert pos_cons["internal_n_count"] == 0, f"SynthPos expected 0 internal Ns, got {pos_cons['internal_n_count']}"
+    assert pos_cons["terminal_n_count"] == 50, f"SynthPos expected 50 terminal Ns counted on ref coords, got {pos_cons['terminal_n_count']}"
+    assert not pos_cons["sequence"].startswith("N") and not pos_cons["sequence"].endswith("N"), "Terminal Ns were not trimmed!"
+
+    # Verify clean single-ref FASTA header, bgzip/tabix VCFs, and output publishing hygiene
+    pos_fa_path = os.path.join(args.outdir, "SynthPos", "consensus", "SynthPos_consensus.fasta")
+    with open(pos_fa_path, "r") as f:
+        first_hdr = f.readline().strip()
+    assert first_hdr == f">SynthPos reference={ref_name}", f"Unexpected single-ref FASTA header: {first_hdr}"
+
+    assert os.path.exists(os.path.join(args.outdir, "SynthPos", "variants", "SynthPos.vcf.gz")), "Missing bgzip VCF"
+    assert os.path.exists(os.path.join(args.outdir, "SynthPos", "variants", "SynthPos.vcf.gz.tbi")), "Missing tabix index"
+    assert not os.path.exists(os.path.join(args.outdir, "SynthPos", "alignment", "SynthPos_raw.bam")), (
+        "Raw BAM should not be published by default (--save_raw_bam false)"
+    )
+    qc_dir = os.path.join(args.outdir, "SynthPos", "qc")
+    assert not any(fn.endswith(".fastq.gz") for fn in os.listdir(qc_dir)), (
+        f"Trimmed FASTQs should not be published by default (--save_trimmed_fastq false): {os.listdir(qc_dir)}"
+    )
 
     # Verify consensus VCF excludes 370 T>TA
     cons_vcf = os.path.join(args.outdir, "SynthPos", "variants", "SynthPos_consensus.vcf")
@@ -219,11 +238,40 @@ def main():
     for pass_amp in ("Synth_1", "Synth_2", "Synth_3", "Synth_5", "Synth_6"):
         assert drop_amps[pass_amp]["status"] == "pass", f"Expected {pass_amp} pass in SynthDropout: {drop_amps[pass_amp]}"
 
-    # 6. SynthNTC assertions (0-read sample finishes gracefully and classifies FAIL)
+    # 6. SynthNTC assertions (0-read negative control finishes gracefully, PASS + CLEAN, 0-byte FASTA)
     ntc_s = samples["SynthNTC"]
     assert ntc_s["qc"]["raw_reads"] == 0, f"SynthNTC expected 0 raw_reads, got {ntc_s['qc']}"
-    assert ntc_s["qc_status"] == "FAIL", f"SynthNTC expected FAIL, got {ntc_s['qc_status']}"
+    assert ntc_s["is_control"] is True, f"SynthNTC expected is_control=True, got {ntc_s.get('is_control')}"
+    assert ntc_s["control_status"] == "CLEAN", f"SynthNTC expected control_status=CLEAN, got {ntc_s.get('control_status')}"
+    assert ntc_s["qc_status"] == "PASS", f"Clean SynthNTC expected PASS, got {ntc_s['qc_status']} ({ntc_s['qc_reasons']})"
+    assert report.get("control_contamination_alerts") == [], f"Unexpected contamination alerts: {report.get('control_contamination_alerts')}"
+    assert ntc_s["consensus"][ref_name]["omitted_unmapped"] is True
+    assert ntc_s["consensus"][ref_name]["sequence"] == ""
     assert ntc_s["consensus"][ref_name]["n_content"] == 100.0
+    ntc_fa_path = os.path.join(args.outdir, "SynthNTC", "consensus", "SynthNTC_consensus.fasta")
+    assert os.path.exists(ntc_fa_path) and os.path.getsize(ntc_fa_path) == 0, (
+        f"Expected 0-byte SynthNTC_consensus.fasta (ghost contig omitted), got size={os.path.getsize(ntc_fa_path) if os.path.exists(ntc_fa_path) else 'missing'}"
+    )
+
+    # 6b. Flat cohort deliverables verification
+    for fname in ("viromics_qc_summary.tsv", "viromics_variants.tsv", "viromics_consensus_pass.fasta", "viromics_consensus_all.fasta"):
+        fpath = os.path.join(args.outdir, fname)
+        assert os.path.exists(fpath), f"Missing top-level cohort deliverable: {fpath}"
+    with open(os.path.join(args.outdir, "viromics_qc_summary.tsv")) as f:
+        qc_tsv = f.read()
+    assert "SynthPos\tfalse\t\tPASS" in qc_tsv, f"Missing SynthPos PASS row in viromics_qc_summary.tsv:\n{qc_tsv}"
+    assert "SynthNTC\ttrue\tCLEAN\tPASS" in qc_tsv, f"Missing SynthNTC CLEAN row in viromics_qc_summary.tsv:\n{qc_tsv}"
+    with open(os.path.join(args.outdir, "viromics_variants.tsv")) as f:
+        var_tsv = f.read()
+    assert f"SynthPos\t{ref_name}\t200\tG\tA" in var_tsv, "Missing SynthPos pos 200 SNP in viromics_variants.tsv"
+    with open(os.path.join(args.outdir, "viromics_consensus_pass.fasta")) as f:
+        pass_fa = f.read()
+    assert f">SynthPos reference={ref_name}\n" in pass_fa
+    assert "SynthNTC" not in pass_fa, "Negative control leaked into viromics_consensus_pass.fasta!"
+    with open(os.path.join(args.outdir, "viromics_consensus_all.fasta")) as f:
+        all_fa = f.read()
+    assert f">SynthPos reference={ref_name}\n" in all_fa and f">SynthDropout reference={ref_name}\n" in all_fa
+    assert "SynthNTC" not in all_fa, "Empty ghost NTC leaked into viromics_consensus_all.fasta!"
 
     # 7. Distance matrix assertions
     order = report["distance_matrix_order"]

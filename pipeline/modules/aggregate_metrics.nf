@@ -7,6 +7,7 @@ process AGGREGATE_METRICS {
     path bams
     path vcfs
     path consensuses
+    path large_indels_jsons
     path reference
     path gff
     path primer_bed
@@ -27,15 +28,26 @@ process AGGREGATE_METRICS {
     val qc_warn_depth
     val qc_warn_breadth
     val qc_warn_max_n
+    val ntc_max_breadth
+    val ntc_max_depth
+    val ntc_max_mapped_reads
 
     output:
     path "viromics_run_report.json"
+    path "viromics_qc_summary.tsv"
+    path "viromics_variants.tsv"
+    path "viromics_consensus_pass.fasta"
+    path "viromics_consensus_all.fasta"
+    path "viromics_consensus_pass_*.fasta", optional: true
+    path "viromics_consensus_all_*.fasta", optional: true
 
     script:
     def fastp_list = fastp_jsons.join(',')
     def bam_list = bams.findAll { it.name.endsWith('.bam') }.join(',')
     def vcf_list = vcfs.join(',')
     def consensus_list = consensuses.join(',')
+    def large_indels_list = (large_indels_jsons instanceof List ? large_indels_jsons : [large_indels_jsons]).findAll { it }.collect { it.toString() }.join(',')
+    def large_indels_arg = large_indels_list ? "--large-indels \"${large_indels_list}\"" : ""
     def gff_arg = gff ? "--gff ${gff}" : ""
     def primers_arg = primer_bed ? "--primers ${primer_bed}" : ""
     def amplicons_bed_arg = amplicons_bed ? "--amplicons-bed ${amplicons_bed}" : ""
@@ -54,6 +66,7 @@ EOF
         --bams "${bam_list}" \\
         --vcfs "${vcf_list}" \\
         --consensuses "${consensus_list}" \\
+        ${large_indels_arg} \\
         --reference "${reference}" \\
         ${gff_arg} \\
         ${primers_arg} \\
@@ -74,6 +87,10 @@ EOF
         --qc-warn-depth ${qc_warn_depth} \\
         --qc-warn-breadth ${qc_warn_breadth} \\
         --qc-warn-max-n ${qc_warn_max_n} \\
+        --ntc-max-breadth ${ntc_max_breadth} \\
+        --ntc-max-depth ${ntc_max_depth} \\
+        --ntc-max-mapped-reads ${ntc_max_mapped_reads} \\
+        --cohort-dir . \\
         --output viromics_run_report.json
     """
 }

@@ -11,11 +11,16 @@ export function filterTreeSamples(
   { minBreadth = 80, minComparedSites = 1 } = {}
 ) {
   const safeSamples = Array.isArray(samples) ? samples : [];
+  const excludedControls = [];
   const excludedLowBreadth = [];
   let candidates = [];
 
   safeSamples.forEach((s) => {
     const br = getEvalBreadth(s, refName);
+    if (s?.is_control) {
+      excludedControls.push({ sample: s, breadth: br, reason: 'negative_control' });
+      return;
+    }
     if (br >= minBreadth) {
       candidates.push(s);
     } else {
@@ -26,6 +31,7 @@ export function filterTreeSamples(
   if (candidates.length < 2) {
     return {
       includedSamples: candidates,
+      excludedControls,
       excludedLowBreadth,
       excludedOverlap: [],
       distMatrix: [],
@@ -146,6 +152,7 @@ export function filterTreeSamples(
 
   return {
     includedSamples: candidates,
+    excludedControls,
     excludedLowBreadth,
     excludedOverlap,
     distMatrix: currentData.dMat,

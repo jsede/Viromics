@@ -43,6 +43,7 @@ Before concluding any feature or bug fix:
    python3 pipeline/bin/test_samtools_aa.py
    python3 pipeline/bin/test_variant_qual_filter.py
    python3 pipeline/bin/test_parse_metrics_m2.py
+   python3 pipeline/bin/test_large_indels.py
    ```
 2. Lint, test, and build the React dashboard:
    ```bash

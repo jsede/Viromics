@@ -106,8 +106,10 @@ jobs:
             exit 1
           fi
 
-      - name: Verify live bcftools filter unit test in conda env
-        run: python pipeline/bin/test_variant_qual_filter.py
+      - name: Verify live bcftools filter and large-indel / DI-RNA / ambiguity test suites in conda env
+        run: |
+          python pipeline/bin/test_variant_qual_filter.py
+          python pipeline/bin/test_large_indels.py
 
       - name: Run synthetic Illumina E2E + verify_e2e + -resume cache check
         run: |

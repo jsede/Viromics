@@ -17,7 +17,7 @@ process INDEX_REFERENCE {
 
 process ALIGN_READS {
     tag "$sample_id"
-    publishDir { "${params.outdir}/${sample_id}/alignment" }, mode: 'copy'
+    publishDir { "${params.outdir}/${sample_id}/alignment" }, mode: 'copy', enabled: (params.save_raw_bam in [true, 'true', 'True', 'TRUE'])
 
     input:
     tuple val(sample_id), path(reads)

@@ -1,6 +1,7 @@
 process FASTQ_QC {
     tag "$sample_id"
-    publishDir { "${params.outdir}/${sample_id}/qc" }, mode: 'copy'
+    publishDir { "${params.outdir}/${sample_id}/qc" }, mode: 'copy', pattern: '{*_fastp.json,*_fastp.html,versions_fastq_qc.yml}'
+    publishDir { "${params.outdir}/${sample_id}/qc" }, mode: 'copy', pattern: '*_trimmed*.fastq.gz', enabled: (params.save_trimmed_fastq in [true, 'true', 'True', 'TRUE'])
 
     input:
     tuple val(sample_id), path(reads)

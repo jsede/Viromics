@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import {
   UploadCloud,
   Grid,
@@ -29,21 +29,31 @@ import {
   formatConsequences,
   formatDepth,
   formatMetric,
+  formatVariantAllele,
+  getAmbiguousIndelRegions,
+  getAmbiguousMaskIntervals,
+  getAmbiguousNCount,
   getBestReference,
   getCoDetections,
+  getConsensusLargeIndels,
   getContigConsensus,
   getContigCoverage,
+  getControlContaminationAlerts,
+  getDiJunctions,
   getEvalBreadth,
   getEvalDepth,
   getEvalNRate,
   getMappedReads,
+  getOrphanClipWarnings,
   getQcThresholds,
   getReferencesList,
   getRunConfig,
   getSampleStatus,
   getSampleStatusForRef,
   getSoftwareVersions,
+  getTandemDuplications,
   getWholeBreadth,
+  isControlSample,
   validateUploadJSON,
 } from './utils/reportSchema';
 import {
@@ -81,48 +91,104 @@ function getQcIconColor(status) {
   return 'text-[#A62C22]';
 }
 
-function StatusBadge({ status, reasons, basis, depth, wholeBreadth, evalBreadth, evalNRate, thresholds }) {
+function StatusBadge({
+  status,
+  reasons,
+  basis,
+  depth,
+  wholeBreadth,
+  evalBreadth,
+  evalNRate,
+  thresholds,
+  isControl = false,
+  controlStatus = null,
+  align = 'center',
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const tooltipId = useId();
   const pillStyle = getQcBadgeClasses(status);
   const IconComp = status === 'PASS' ? CheckCircle2 : status === 'WARN' ? AlertTriangle : XCircle;
   const iconColor = getQcIconColor(status);
 
+  const alignClass =
+    align === 'top'
+      ? 'top-0'
+      : align === 'bottom'
+      ? 'bottom-0'
+      : 'top-1/2 -translate-y-1/2';
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen]);
+
   return (
-    <span className={`relative group cursor-help inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-[4px] border select-none tabular-nums ${pillStyle}`}>
+    <span
+      className={`relative cursor-pointer inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-[4px] border select-none tabular-nums ${pillStyle}`}
+      aria-describedby={isOpen ? tooltipId : undefined}
+      onMouseEnter={() => setIsOpen(true)}
+      onMouseLeave={() => setIsOpen(false)}
+      onFocus={() => setIsOpen(true)}
+      onBlur={() => setIsOpen(false)}
+    >
       <IconComp className="w-3 h-3" /> {status}
-      <div
-        className="absolute right-full top-1/2 -translate-y-1/2 mr-2 hidden group-hover:block z-50 w-64 p-3 bg-white border border-[#CBD2D9] text-[#111827] rounded-[6px] shadow-tooltip text-left font-normal leading-relaxed select-text"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="font-semibold text-[#111827] mb-2 text-xs flex items-center justify-between gap-2 border-b border-[#E2E6EA] pb-1.5">
-          <span className="flex items-center gap-1.5">
-            <IconComp className={`w-3.5 h-3.5 ${iconColor}`} />
-            {status}
-          </span>
-          <span className="text-[10px] font-mono text-[#6B7280]">{basis || 'whole_contig'}</span>
+      {isOpen && (
+        <div
+          id={tooltipId}
+          role="tooltip"
+          className={`absolute right-full ${alignClass} pr-2 z-50 whitespace-normal`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="w-72 p-3 bg-white border border-[#CBD2D9] text-[#111827] rounded-[6px] shadow-tooltip text-left font-normal leading-relaxed select-text break-words">
+            <div className="font-semibold text-[#111827] mb-2 text-xs flex items-center justify-between gap-2 border-b border-[#E2E6EA] pb-1.5">
+              <span className="flex items-center gap-1.5">
+                <IconComp className={`w-3.5 h-3.5 ${iconColor}`} />
+                {isControl ? `${status} (${controlStatus || 'NTC'})` : status}
+              </span>
+              <span className="text-[10px] font-mono text-[#6B7280] shrink-0">
+                {isControl ? 'negative_control' : basis || 'whole_contig'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 pb-2 mb-2 border-b border-[#E2E6EA] text-[11px]">
+              <div>
+                <span className="block text-[10px] text-[#6B7280]">Depth</span>
+                <strong className="text-[#111827] font-mono tabular-nums">{formatDepth(depth)}</strong>
+              </div>
+              <div>
+                <span className="block text-[10px] text-[#6B7280]">Breadth</span>
+                <strong className="text-[#111827] font-mono tabular-nums">{evalBreadth.toFixed(1)}%</strong>
+                {basis !== 'whole_contig' && (
+                  <span className="block text-[10px] text-[#6B7280] font-mono">
+                    whole {wholeBreadth.toFixed(1)}%
+                  </span>
+                )}
+              </div>
+              <div>
+                <span className="block text-[10px] text-[#6B7280]">Internal N</span>
+                <strong className="text-[#111827] font-mono tabular-nums">{evalNRate.toFixed(1)}%</strong>
+              </div>
+            </div>
+            {reasons && reasons.length > 0 && (
+              <ul className="list-disc pl-4 space-y-1 text-[#4B5563] mb-2">
+                {reasons.map((r, i) => (
+                  <li key={i} className="font-mono text-[10px] leading-snug break-words">
+                    {r}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-[10px] text-[#6B7280] pt-1.5 border-t border-[#E2E6EA] font-mono leading-snug">
+              {isControl
+                ? 'Negative Control: evaluated against contamination ceilings (excluded from consensus PASS FASTA & tree)'
+                : `PASS: ≥${thresholds.pass_depth}x, ≥${thresholds.pass_breadth}%, ≤${thresholds.pass_max_n}% N`}
+            </p>
+          </div>
         </div>
-        <div className="text-[11px] space-y-1 text-[#4B5563]">
-          <p>
-            Depth: <strong className="text-[#111827] font-mono">{formatDepth(depth)}</strong> · Callable Breadth:{' '}
-            <strong className="text-[#111827] font-mono">{evalBreadth.toFixed(1)}%</strong>
-            {basis !== 'whole_contig' && (
-              <span className="text-[#6B7280]"> (whole: {wholeBreadth.toFixed(1)}%)</span>
-            )}{' '}
-            · Internal N: <strong className="text-[#111827] font-mono">{evalNRate.toFixed(1)}%</strong>
-          </p>
-          {reasons && reasons.length > 0 && (
-            <ul className="list-disc pl-4 space-y-0.5 text-[#4B5563] pt-1">
-              {reasons.map((r, i) => (
-                <li key={i} className="font-mono text-[10px]">
-                  {r}
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="text-[10px] text-[#6B7280] pt-1.5 border-t border-[#E2E6EA] font-mono">
-            PASS: &ge;{thresholds.pass_depth}x, &ge;{thresholds.pass_breadth}%, &le;{thresholds.pass_max_n}% N
-          </p>
-        </div>
-      </div>
+      )}
     </span>
   );
 }
@@ -295,6 +361,8 @@ export default function App() {
   const passingSamplesCount = reportData.samples.filter((s) => getSampleStatus(s, reportData).status === 'PASS').length;
   const warnSamplesCount = reportData.samples.filter((s) => getSampleStatus(s, reportData).status === 'WARN').length;
   const failSamplesCount = reportData.samples.filter((s) => getSampleStatus(s, reportData).status === 'FAIL').length;
+  const controlSamplesCount = reportData.samples.filter((s) => isControlSample(s)).length;
+  const controlAlerts = getControlContaminationAlerts(reportData);
   const passPct = reportData.samples.length > 0 ? Math.round((passingSamplesCount / reportData.samples.length) * 100) : 0;
 
   const platformLabel = runConfig.platform ? String(runConfig.platform).toUpperCase() : 'UNKNOWN';
@@ -401,6 +469,29 @@ export default function App() {
             {activeTab === 'overview' && (
               <ErrorBoundary componentName="Run Overview">
                 <div className="flex flex-col gap-4">
+                  {controlAlerts.length > 0 && (
+                    <div className="bg-[#FCEEEB] border border-[#EBBDB8] rounded-[6px] px-4 py-3 flex items-start gap-3">
+                      <XCircle className="w-5 h-5 text-[#A62C22] shrink-0 mt-0.5" />
+                      <div className="flex-1 text-xs">
+                        <div className="font-semibold text-[#A62C22]">
+                          Negative Control Contamination Alert ({controlAlerts.length}{' '}
+                          {controlAlerts.length === 1 ? 'control' : 'controls'} exceeded ceiling)
+                        </div>
+                        <div className="mt-1 space-y-0.5 font-mono text-[11px] text-[#4B5563] tabular-nums">
+                          {controlAlerts.map((al, i) => (
+                            <div key={`calert-${i}`}>
+                              <strong className="text-[#111827]">{al.sample_id}</strong>
+                              {al.primary_reference ? ` (${al.primary_reference})` : ''}:{' '}
+                              {(al.mapped_reads ?? 0).toLocaleString()} mapped reads,{' '}
+                              {Number(al.callable_breadth_min_cov ?? 0).toFixed(2)}% breadth,{' '}
+                              {formatDepth(al.callable_mean_depth ?? 0)} — {(al.reasons || []).join('; ')}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="glass-panel grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2E6EA]">
                     <div className="px-5 py-4 flex flex-col justify-between">
                       <span className="text-[11px] text-[#6B7280] font-semibold uppercase tracking-[0.06em]">
@@ -409,7 +500,11 @@ export default function App() {
                       <div className="text-[22px] font-semibold text-[#111827] font-mono tabular-nums mt-1 leading-tight">
                         {reportData.samples.length}
                       </div>
-                      <span className="text-[12px] text-[#6B7280] mt-1">Sequencing cohort size</span>
+                      <span className="text-[12px] text-[#6B7280] mt-1">
+                        {controlSamplesCount > 0
+                          ? `${reportData.samples.length - controlSamplesCount} clinical · ${controlSamplesCount} negative control${controlSamplesCount === 1 ? '' : 's'}`
+                          : 'Sequencing cohort size'}
+                      </span>
                     </div>
 
                     <div className="px-5 py-4 flex flex-col justify-between">
@@ -576,7 +671,7 @@ export default function App() {
                             </tr>
                           </thead>
                           <tbody>
-                            {sortedSamples.map((sample) => {
+                            {sortedSamples.map((sample, rowIdx) => {
                               const bestRef = getBestReference(sample, reportData);
                               const refName = bestRef?.name;
                               const cov = getContigCoverage(sample, refName);
@@ -594,6 +689,9 @@ export default function App() {
                               const evalBreadth = getEvalBreadth(sample, refName);
                               const wholeBreadth = getWholeBreadth(sample, refName);
                               const evalNRate = getEvalNRate(sample, refName);
+                              const sampleIsControl = isControlSample(sample);
+                              const isCleanControl = sampleIsControl && sample.control_status === 'CLEAN';
+                              const isContamControl = sampleIsControl && sample.control_status === 'CONTAMINATION_ALERT';
                               const primaryVarsCount = (sample.variants || []).filter(
                                 (v) => !refName || !v.reference || v.reference === refName
                               ).length;
@@ -609,7 +707,20 @@ export default function App() {
                                   }}
                                 >
                                   <td className="pl-3.5 pr-2.5 py-2.5 font-semibold text-[#111827] max-w-[230px]">
-                                    <div className="truncate" title={sample.sample_id}>{sample.sample_id}</div>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className="truncate" title={sample.sample_id}>{sample.sample_id}</span>
+                                      {sampleIsControl && (
+                                        <span
+                                          className={`shrink-0 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-[3px] border ${
+                                            isContamControl
+                                              ? 'bg-[#FCEEEB] text-[#A62C22] border-[#EBBDB8]'
+                                              : 'bg-[#F1F3F5] text-[#4B5563] border-[#CBD2D9]'
+                                          }`}
+                                        >
+                                          {isContamControl ? 'NTC · CONTAM' : 'NTC'}
+                                        </span>
+                                      )}
+                                    </div>
                                     {coDetections.length > 1 ? (
                                       <div className="text-[11px] text-[#0F5C6E] font-semibold mt-0.5 font-mono break-words leading-snug">
                                         Co-detection: {coDetections.join(' + ')}
@@ -635,7 +746,11 @@ export default function App() {
                                   </td>
                                   <td
                                     className={`px-2.5 py-2.5 font-mono text-right font-semibold whitespace-nowrap ${
-                                      evalDepth >= qcThresholds.pass_depth
+                                      isCleanControl
+                                        ? 'text-[#4B5563]'
+                                        : isContamControl
+                                        ? 'text-[#A62C22]'
+                                        : evalDepth >= qcThresholds.pass_depth
                                         ? 'text-[#16654A]'
                                         : evalDepth >= qcThresholds.warn_depth
                                         ? 'text-[#8C5308]'
@@ -651,7 +766,11 @@ export default function App() {
                                   </td>
                                   <td
                                     className={`px-2.5 py-2.5 font-mono text-right font-semibold whitespace-nowrap ${
-                                      evalBreadth >= qcThresholds.pass_breadth
+                                      isCleanControl
+                                        ? 'text-[#4B5563]'
+                                        : isContamControl
+                                        ? 'text-[#A62C22]'
+                                        : evalBreadth >= qcThresholds.pass_breadth
                                         ? 'text-[#16654A]'
                                         : evalBreadth >= qcThresholds.warn_breadth
                                         ? 'text-[#8C5308]'
@@ -667,7 +786,9 @@ export default function App() {
                                   </td>
                                   <td
                                     className={`px-2.5 py-2.5 font-mono text-right font-semibold whitespace-nowrap ${
-                                      evalNRate <= qcThresholds.pass_max_n
+                                      isCleanControl
+                                        ? 'text-[#4B5563]'
+                                        : evalNRate <= qcThresholds.pass_max_n
                                         ? 'text-[#16654A]'
                                         : evalNRate <= qcThresholds.warn_max_n
                                         ? 'text-[#8C5308]'
@@ -697,6 +818,17 @@ export default function App() {
                                       evalBreadth={evalBreadth}
                                       evalNRate={evalNRate}
                                       thresholds={qcThresholds}
+                                      isControl={sampleIsControl}
+                                      controlStatus={sample.control_status}
+                                      align={
+                                        sortedSamples.length <= 2
+                                          ? 'top'
+                                          : rowIdx === 0
+                                          ? 'top'
+                                          : rowIdx === sortedSamples.length - 1
+                                          ? 'bottom'
+                                          : 'center'
+                                      }
                                     />
                                   </td>
                                 </tr>
@@ -854,11 +986,30 @@ export default function App() {
                         </div>
                       )}
 
+                      {isControlSample(activeSample) && activeSample.control_status === 'CONTAMINATION_ALERT' && (
+                        <div className="bg-[#FCEEEB] border border-[#EBBDB8] rounded-[6px] px-4 py-3 flex items-start gap-2.5 text-xs">
+                          <XCircle className="w-4 h-4 text-[#A62C22] shrink-0 mt-0.5" />
+                          <div>
+                            <strong className="text-[#A62C22]">Negative Control Contamination Alert</strong>
+                            <span className="block text-[#4B5563] font-mono text-[11px] mt-0.5">
+                              {(activeSample.qc_reasons || []).filter((r) => r !== 'CONTAMINATION_ALERT').join('; ')}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
                       <CoverageChart
                         coverageData={activeCov.coverage_profile}
                         minCoverageThreshold={minCovThreshold}
                         lowCoverageIntervals={activeCov.low_coverage_intervals}
                         callableTargetIntervals={activeCov.callable_target_intervals}
+                        consensusLargeIndels={getConsensusLargeIndels(activeSample, targetRef)}
+                        diJunctions={getDiJunctions(activeSample, targetRef)}
+                        ambiguousIndelRegions={getAmbiguousIndelRegions(activeSample, targetRef)}
+                        ambiguousMaskIntervals={getAmbiguousMaskIntervals(activeSample, targetRef)}
+                        ambiguousNCount={getAmbiguousNCount(activeSample, targetRef)}
+                        orphanClipWarnings={getOrphanClipWarnings(activeSample, targetRef)}
+                        tandemDuplications={getTandemDuplications(activeSample, targetRef)}
                         sampleId={activeSample.sample_id}
                         selectedRefName={targetRef}
                       />
@@ -969,7 +1120,9 @@ export default function App() {
                                   overallStatus.status
                                 )}`}
                               >
-                                QC Verdict: {overallStatus.status}
+                                {isControlSample(activeSample)
+                                  ? `Negative Control: ${activeSample.control_status || overallStatus.status}`
+                                  : `QC Verdict: ${overallStatus.status}`}
                               </span>
                             </div>
                             <h2 className="text-[22px] font-bold text-[#111827] leading-tight">
@@ -1133,6 +1286,55 @@ export default function App() {
                           )}
                         </div>
 
+                        {(() => {
+                          const repConsDels = getConsensusLargeIndels(activeSample, coDetections.length > 1 ? null : pdfRefName);
+                          const repDi = getDiJunctions(activeSample, coDetections.length > 1 ? null : pdfRefName);
+                          const repAmbig = getAmbiguousIndelRegions(activeSample, coDetections.length > 1 ? null : pdfRefName);
+                          const repAmbigN = getAmbiguousNCount(activeSample, pdfRefName);
+                          if (repConsDels.length === 0 && repDi.length === 0 && repAmbig.length === 0 && repAmbigN === 0) return null;
+                          return (
+                            <div className="bg-[#F8F9FA] border border-[#E2E6EA] rounded-[4px] p-3 text-[11px] font-mono text-[#4B5563] space-y-1 print-avoid-break">
+                              <strong className="text-[#111827] block uppercase tracking-[0.04em] font-sans text-[10px]">
+                                Structural Junctions, Ambiguity Masks &amp; DI-RNA Guardrails
+                              </strong>
+                              {repConsDels.length > 0 && (
+                                <div>
+                                  <span className="text-[#0B4654] font-semibold">Consensus Large Indels:</span>{' '}
+                                  {repConsDels
+                                    .map((d) =>
+                                      (d.svtype || 'DEL').toUpperCase() === 'INS'
+                                        ? `${d.position} (+${d.length} bp INS, ${(d.af * 100).toFixed(1)}% AF)`
+                                        : `${d.del_start}–${d.del_end} (-${d.length} bp DEL, ${(d.af * 100).toFixed(1)}% AF)`
+                                    )
+                                    .join('; ')}
+                                </div>
+                              )}
+                              {repDi.length > 0 && (
+                                <div>
+                                  <span className="text-[#8C5308] font-semibold">DI_JUNCTION (blocked from consensus):</span>{' '}
+                                  {repDi
+                                    .map((d) => `${d.del_start}–${d.del_end} (${d.length} bp, ${(d.af * 100).toFixed(1)}% AF)`)
+                                    .join('; ')}
+                                </div>
+                              )}
+                              {repAmbig.length > 0 && (
+                                <div>
+                                  <span className="text-[#8C5308] font-semibold">AMBIGUOUS_OVERLAPPING_DEL:</span>{' '}
+                                  {repAmbig
+                                    .map((r) => `${r.start}–${r.end} (combined ${(r.combined_af * 100).toFixed(1)}% AF)`)
+                                    .join('; ')}
+                                </div>
+                              )}
+                              {repAmbigN > 0 && (
+                                <div>
+                                  <span className="text-[#8C5308] font-semibold">Split-Allele Ambiguity N-Masks:</span>{' '}
+                                  {repAmbigN.toLocaleString()} high-depth bp masked as &apos;N&apos; (distinct from low-coverage dropouts)
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
                         {versionEntries.length > 0 && (
                           <div className="bg-[#F1F3F5] border border-[#E2E6EA] rounded-[4px] p-3 text-[11px] font-mono text-[#4B5563] print-avoid-break">
                             <strong className="text-[#111827] mr-2">Provenance:</strong>
@@ -1143,93 +1345,126 @@ export default function App() {
                         <div className="flex flex-col gap-5">
                           {(() => {
                             const allVariants = activeSample.variants || [];
-                            const renderMutationsTable = (titleLabel, filteredVars) => (
-                              <div className="flex flex-col gap-3">
-                                <div className="flex justify-between items-center border-b border-[#E2E6EA] pb-2">
-                                  <h3 className="text-[11px] font-semibold text-[#111827]">
-                                    <span className="uppercase tracking-[0.06em]">Identified Variants:</span>{' '}
-                                    <span className="font-mono normal-case font-semibold text-[#0F5C6E]">
-                                      {titleLabel}
+                            const renderMutationsTable = (titleLabel, filteredVars) => {
+                              const consensusLargeInsertions = filteredVars
+                                .map((v) => ({ v, fmt: formatVariantAllele(v) }))
+                                .filter(({ v, fmt }) => fmt.isLarge && fmt.kind === 'ins' && v.is_consensus !== false);
+
+                              return (
+                                <div className="flex flex-col gap-3">
+                                  <div className="flex justify-between items-center border-b border-[#E2E6EA] pb-2">
+                                    <h3 className="text-[11px] font-semibold text-[#111827]">
+                                      <span className="uppercase tracking-[0.06em]">Identified Variants:</span>{' '}
+                                      <span className="font-mono normal-case font-semibold text-[#0F5C6E]">
+                                        {titleLabel}
+                                      </span>
+                                    </h3>
+                                    <span className="text-[11px] text-[#4B5563] font-mono font-semibold bg-[#F1F3F5] border border-[#E2E6EA] px-2 py-0.5 rounded-[4px] tabular-nums">
+                                      {filteredVars.length} variants
                                     </span>
-                                  </h3>
-                                  <span className="text-[11px] text-[#4B5563] font-mono font-semibold bg-[#F1F3F5] border border-[#E2E6EA] px-2 py-0.5 rounded-[4px] tabular-nums">
-                                    {filteredVars.length} variants
-                                  </span>
-                                </div>
-                                <div className="overflow-x-auto border border-[#E2E6EA] rounded-[6px]">
-                                  <table className="w-full text-left text-xs border-collapse">
-                                    <thead>
-                                      <tr className="bg-[#F1F3F5] border-b border-[#E2E6EA] text-[#4B5563] font-semibold text-[11px] uppercase tracking-[0.04em]">
-                                        <th className="p-3 whitespace-nowrap">Position</th>
-                                        <th className="p-3 whitespace-nowrap">Allele</th>
-                                        <th className="p-3 whitespace-nowrap">Gene Region</th>
-                                        <th className="p-3">Protein Change</th>
-                                        <th className="p-3 whitespace-nowrap">Type</th>
-                                        <th className="p-3 text-right whitespace-nowrap">Allele Freq</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {filteredVars.length > 0 ? (
-                                        filteredVars.map((v, i) => {
-                                          const cons = deduplicateConsequences(formatConsequences(v));
-                                          return (
-                                            <tr key={i} className="border-b border-[#E2E6EA] last:border-none text-[#111827]">
-                                              <td className="p-3 font-mono font-medium whitespace-nowrap">
-                                                {v.position.toLocaleString()}
-                                              </td>
-                                              <td className="p-3 font-mono font-semibold text-[#111827] whitespace-nowrap">
-                                                {v.ref} &gt; {v.alt}
-                                              </td>
-                                              <td className="p-3 whitespace-nowrap">
-                                                <span className="px-2 py-0.5 rounded-[4px] text-[11px] font-semibold bg-[#F1F3F5] text-[#111827] border border-[#E2E6EA]">
-                                                  {v.gene}
-                                                </span>
-                                              </td>
-                                              <td className="p-3 font-mono text-[11px]">
-                                                {cons.length > 0 ? (
-                                                  <div className="flex flex-wrap gap-1.5">
-                                                    {cons.map((c, cIdx) => (
-                                                      <span
-                                                        key={cIdx}
-                                                        title={c.tooltip}
-                                                        className={
-                                                          c.kind === 'unavailable'
-                                                            ? 'text-[#6B7280] italic'
-                                                            : c.kind === 'synonymous'
-                                                            ? 'text-[#5C6773]'
-                                                            : c.kind === 'frameshift' || c.kind === 'indel'
-                                                            ? 'text-[#9A5B06] font-semibold'
-                                                            : 'text-[#B43B2E] font-semibold'
-                                                        }
-                                                      >
-                                                        {cons.length > 1 ? `${c.gene}: ` : ''}
-                                                        {c.label}
-                                                      </span>
-                                                    ))}
-                                                  </div>
-                                                ) : (
-                                                  <span className="text-[#6B7280]">-</span>
-                                                )}
-                                              </td>
-                                              <td className="p-3 whitespace-nowrap text-[#4B5563]">{v.type}</td>
-                                              <td className="p-3 font-mono text-right text-[#0F5C6E] font-semibold whitespace-nowrap">
-                                                {(v.frequency * 100).toFixed(1)}%
-                                              </td>
-                                            </tr>
-                                          );
-                                        })
-                                      ) : (
-                                        <tr>
-                                          <td colSpan={6} className="p-4 text-center text-[#6B7280]">
-                                            No variants identified for this reference strain.
-                                          </td>
+                                  </div>
+                                  <div className="overflow-x-auto border border-[#E2E6EA] rounded-[6px]">
+                                    <table className="w-full text-left text-xs border-collapse">
+                                      <thead>
+                                        <tr className="bg-[#F1F3F5] border-b border-[#E2E6EA] text-[#4B5563] font-semibold text-[11px] uppercase tracking-[0.04em]">
+                                          <th className="p-3 whitespace-nowrap">Position</th>
+                                          <th className="p-3 whitespace-nowrap">Allele</th>
+                                          <th className="p-3 whitespace-nowrap">Gene Region</th>
+                                          <th className="p-3">Protein Change</th>
+                                          <th className="p-3 whitespace-nowrap">Type</th>
+                                          <th className="p-3 text-right whitespace-nowrap">Allele Freq</th>
                                         </tr>
-                                      )}
-                                    </tbody>
-                                  </table>
+                                      </thead>
+                                      <tbody>
+                                        {filteredVars.length > 0 ? (
+                                          filteredVars.map((v, i) => {
+                                            const cons = deduplicateConsequences(formatConsequences(v));
+                                            const alleleFmt = formatVariantAllele(v);
+                                            return (
+                                              <tr key={i} className="border-b border-[#E2E6EA] last:border-none text-[#111827]">
+                                                <td className="p-3 font-mono font-medium whitespace-nowrap align-top">
+                                                  {v.position.toLocaleString()}
+                                                </td>
+                                                <td
+                                                  className="p-3 font-mono font-semibold text-[#111827] max-w-[240px] align-top"
+                                                  title={alleleFmt.isLarge ? alleleFmt.detail : undefined}
+                                                >
+                                                  <div className="whitespace-nowrap">
+                                                    {alleleFmt.isLarge ? alleleFmt.label : `${v.ref} > ${v.alt}`}
+                                                  </div>
+                                                  {alleleFmt.isLarge && alleleFmt.kind === 'ins' && alleleFmt.stub && (
+                                                    <div className="text-[10px] font-normal text-[#6B7280] mt-0.5 tracking-tight">
+                                                      {alleleFmt.stub}
+                                                    </div>
+                                                  )}
+                                                </td>
+                                                <td className="p-3 whitespace-nowrap align-top">
+                                                  <span className="px-2 py-0.5 rounded-[4px] text-[11px] font-semibold bg-[#F1F3F5] text-[#111827] border border-[#E2E6EA]">
+                                                    {v.gene}
+                                                  </span>
+                                                </td>
+                                                <td className="p-3 font-mono text-[11px] align-top">
+                                                  {cons.length > 0 ? (
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                      {cons.map((c, cIdx) => (
+                                                        <span
+                                                          key={cIdx}
+                                                          title={c.tooltip}
+                                                          className={
+                                                            c.kind === 'unavailable'
+                                                              ? 'text-[#6B7280] italic'
+                                                              : c.kind === 'synonymous'
+                                                              ? 'text-[#5C6773]'
+                                                              : c.kind === 'frameshift' || c.kind === 'indel'
+                                                              ? 'text-[#9A5B06] font-semibold'
+                                                              : 'text-[#B43B2E] font-semibold'
+                                                          }
+                                                        >
+                                                          {cons.length > 1 ? `${c.gene}: ` : ''}
+                                                          {c.label}
+                                                        </span>
+                                                      ))}
+                                                    </div>
+                                                  ) : (
+                                                    <span className="text-[#6B7280]">-</span>
+                                                  )}
+                                                </td>
+                                                <td className="p-3 whitespace-nowrap text-[#4B5563] align-top">{v.type}</td>
+                                                <td className="p-3 font-mono text-right text-[#0F5C6E] font-semibold whitespace-nowrap align-top">
+                                                  {(v.frequency * 100).toFixed(1)}%
+                                                </td>
+                                              </tr>
+                                            );
+                                          })
+                                        ) : (
+                                          <tr>
+                                            <td colSpan={6} className="p-4 text-center text-[#6B7280]">
+                                              No variants identified for this reference strain.
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                  {consensusLargeInsertions.length > 0 && (
+                                    <div className="bg-[#F8F9FA] border border-[#E2E6EA] rounded-[4px] px-3 py-2 text-[11px] font-mono text-[#4B5563] space-y-1 print-avoid-break">
+                                      <strong className="text-[#111827] block uppercase tracking-[0.04em] font-sans text-[10px]">
+                                        Consensus Inserted Sequences (5′→3′, VCF Anchor Stripped)
+                                      </strong>
+                                      {consensusLargeInsertions.map(({ v, fmt }, insIdx) => (
+                                        <div key={`cins-fn-${insIdx}`} className="leading-relaxed break-all">
+                                          <span className="text-[#0B4654] font-semibold">
+                                            {fmt.label}
+                                            {v.gene ? ` [${v.gene}]` : ''}:
+                                          </span>{' '}
+                                          <span className="text-[#111827]">{fmt.sequence}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            );
+                              );
+                            };
 
                             if (coDetections.length > 1) {
                               return coDetections.map((c) => (

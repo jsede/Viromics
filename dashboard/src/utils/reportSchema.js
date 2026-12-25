@@ -1,5 +1,5 @@
 /**
- * Schema v2.0.0 report accessors, v1 graceful fallbacks, validation, and formatting helpers.
+ * Schema v2.1.0 / v2.0.0 report accessors, v1 graceful fallbacks, validation, and formatting helpers.
  */
 
 export const DEFAULT_QC_THRESHOLDS = {
@@ -105,7 +105,23 @@ export function validateUploadJSON(data) {
         }
       });
     });
+    [
+      'consensus_large_indels',
+      'di_junctions',
+      'ambiguous_indel_regions',
+      'ambiguous_mask_intervals',
+      'orphan_clip_warnings',
+      'tandem_duplications',
+    ].forEach((optKey) => {
+      if (s[optKey] !== undefined && !Array.isArray(s[optKey])) {
+        throw new Error(`Sample '${sId}' optional field '${optKey}' must be a list.`);
+      }
+    });
   });
+
+  if (data.control_contamination_alerts !== undefined && !Array.isArray(data.control_contamination_alerts)) {
+    throw new Error("Optional field 'control_contamination_alerts' must be a list.");
+  }
 
   if (data.distance_matrices && typeof data.distance_matrices === 'object') {
     Object.entries(data.distance_matrices).forEach(([refName, rows]) => {
@@ -427,4 +443,192 @@ export function formatDepth(val, { decimals = 1 } = {}) {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   })}x`;
+}
+
+/**
+ * Strips the leading 1-bp VCF anchor base (or shared prefix) for BLAST/Geneious-ready sequence extraction.
+ */
+function stripVcfAnchor(ref, alt) {
+  if (!ref || !alt) return { refSeq: ref || '', altSeq: alt || '' };
+  if (alt.length < ref.length && ref.startsWith(alt)) {
+    return { refSeq: ref.slice(alt.length), altSeq: '' };
+  }
+  if (ref.length < alt.length && alt.startsWith(ref)) {
+    return { refSeq: '', altSeq: alt.slice(ref.length) };
+  }
+  if (ref.length > 1 && alt.length > 1 && ref[0] === alt[0]) {
+    return { refSeq: ref.slice(1), altSeq: alt.slice(1) };
+  }
+  return { refSeq: ref, altSeq: alt };
+}
+
+/**
+ * Formats multi-base indels and complex delins compactly (>= 8 bp by default, e.g.
+ * `3408_3895del (-488 bp)`, `5179_5180ins (+39 bp)`) with anchor-stripped sequence
+ * payloads and a <=16-char preview stub for insertions only.
+ */
+export function formatVariantAllele(variant, { compact = false, threshold = 8 } = {}) {
+  if (!variant) {
+    return {
+      isLarge: false,
+      kind: 'short',
+      label: '',
+      compactLabel: '',
+      detail: '',
+      sequence: '',
+      sequenceLabel: '',
+      stub: null,
+    };
+  }
+  const ref = String(variant.ref || '');
+  const alt = String(variant.alt || '');
+  const pos = Number(variant.position) || 0;
+  const fullDetail = `${ref} > ${alt}`;
+
+  if (ref.length > alt.length && ref.length - alt.length >= threshold) {
+    const delLen = ref.length - alt.length;
+    const delStart = variant.del_start ?? pos + alt.length;
+    const delEnd = variant.del_end ?? pos + ref.length - 1;
+    const { refSeq } = stripVcfAnchor(ref, alt);
+    return {
+      isLarge: true,
+      kind: 'del',
+      delStart,
+      delEnd,
+      length: delLen,
+      label: compact ? `${delStart}_${delEnd}del` : `${delStart}_${delEnd}del (-${delLen} bp)`,
+      compactLabel: `${delStart}_${delEnd}del (-${delLen} bp)`,
+      detail: fullDetail,
+      sequence: refSeq,
+      sequenceLabel: `Deleted sequence (5′→3′, ${refSeq.length} bp)`,
+      stub: null,
+    };
+  }
+
+  if (alt.length > ref.length && alt.length - ref.length >= threshold) {
+    const insLen = alt.length - ref.length;
+    const { altSeq } = stripVcfAnchor(ref, alt);
+    const stub = altSeq.length <= 16 ? altSeq : `${altSeq.slice(0, 6)}…${altSeq.slice(-6)}`;
+    return {
+      isLarge: true,
+      kind: 'ins',
+      length: insLen,
+      label: compact ? `${pos}ins+${insLen}bp` : `${pos}_${pos + 1}ins (+${insLen} bp)`,
+      compactLabel: `${pos}ins (+${insLen} bp)`,
+      detail: fullDetail,
+      sequence: altSeq,
+      sequenceLabel: `Inserted sequence (5′→3′, ${altSeq.length} bp)`,
+      stub,
+    };
+  }
+
+  if (ref.length > 1 && alt.length > 1 && Math.max(ref.length, alt.length) >= threshold) {
+    const endPos = pos + Math.max(1, ref.length) - 1;
+    const { refSeq, altSeq } = stripVcfAnchor(ref, alt);
+    return {
+      isLarge: true,
+      kind: 'delins',
+      length: Math.max(ref.length, alt.length),
+      label: compact ? `${pos}_${endPos}delins` : `${pos}_${endPos}delins (${ref.length}→${alt.length} bp)`,
+      compactLabel: `${pos}_${endPos}delins`,
+      detail: fullDetail,
+      sequence: altSeq || refSeq,
+      refSequence: refSeq,
+      altSequence: altSeq,
+      sequenceLabel: `Replacement sequence (5′→3′, ${refSeq.length}→${altSeq.length} bp)`,
+      stub: null,
+    };
+  }
+
+  return {
+    isLarge: false,
+    kind: 'short',
+    label: fullDetail,
+    compactLabel: `${ref}${pos}${alt}`,
+    detail: fullDetail,
+    sequence: '',
+    sequenceLabel: '',
+    stub: null,
+  };
+}
+
+function filterByRef(items, refName) {
+  if (!Array.isArray(items)) return [];
+  if (!refName) return items;
+  return items.filter((item) => !item.reference || item.reference === refName);
+}
+
+export function getConsensusLargeIndels(sample, refName) {
+  if (!sample) return [];
+  if (Array.isArray(sample.consensus_large_indels) && sample.consensus_large_indels.length > 0) {
+    return filterByRef(sample.consensus_large_indels, refName);
+  }
+  // Graceful fallback for v2.0.0 reports containing large consensus deletions in variants[]
+  const fallback = (sample.variants || [])
+    .filter((v) => {
+      if (refName && v.reference && v.reference !== refName) return false;
+      const isCons = v.is_consensus !== undefined ? Boolean(v.is_consensus) : (v.frequency || 0) >= 0.5;
+      return isCons && typeof v.ref === 'string' && typeof v.alt === 'string' && v.ref.length - v.alt.length >= 35;
+    })
+    .map((v) => ({
+      svtype: 'DEL',
+      reference: v.reference || refName || '',
+      position: v.position,
+      del_start: v.del_start ?? v.position + v.alt.length,
+      del_end: v.del_end ?? v.position + v.ref.length - 1,
+      length: v.ref.length - v.alt.length,
+      af: v.frequency,
+      depth: v.depth,
+      caller: v.caller || 'vcf',
+      near_primer: Boolean(v.near_primer),
+    }));
+  return fallback;
+}
+
+export function getDiJunctions(sample, refName) {
+  return filterByRef(sample?.di_junctions, refName);
+}
+
+export function getAmbiguousIndelRegions(sample, refName) {
+  return filterByRef(sample?.ambiguous_indel_regions, refName);
+}
+
+export function getOrphanClipWarnings(sample, refName) {
+  return filterByRef(sample?.orphan_clip_warnings, refName);
+}
+
+export function getTandemDuplications(sample, refName) {
+  return filterByRef(sample?.tandem_duplications, refName);
+}
+
+export function getAmbiguousMaskIntervals(sample, refName) {
+  return filterByRef(sample?.ambiguous_mask_intervals, refName);
+}
+
+export function getAmbiguousNCount(sample, refName) {
+  const cons = getContigConsensus(sample, refName);
+  if (typeof cons.ambiguous_n_count === 'number') return cons.ambiguous_n_count;
+  const cov = getContigCoverage(sample, refName);
+  if (typeof cov.ambiguous_n_count === 'number') return cov.ambiguous_n_count;
+  return 0;
+}
+
+export function isControlSample(sample) {
+  return Boolean(sample?.is_control);
+}
+
+export function getControlContaminationAlerts(report) {
+  if (Array.isArray(report?.control_contamination_alerts)) {
+    return report.control_contamination_alerts;
+  }
+  return (report?.samples || [])
+    .filter((s) => s?.is_control && s?.control_status === 'CONTAMINATION_ALERT')
+    .map((s) => ({
+      sample_id: s.sample_id,
+      primary_reference: s.primary_reference || null,
+      mapped_reads: getMappedReads(s, s.primary_reference) ?? 0,
+      callable_mean_depth: getEvalDepth(s, s.primary_reference),
+      callable_breadth_min_cov: getEvalBreadth(s, s.primary_reference),
+      reasons: (s.qc_reasons || []).filter((r) => r !== 'CONTAMINATION_ALERT'),
+    }));
 }

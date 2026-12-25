@@ -169,6 +169,159 @@ class TestMilestone2Engine(unittest.TestCase):
         except ImportError:
             self.skipTest("jsonschema package not installed in this Python interpreter")
 
+    def test_symmetrical_ntc_clean_vs_contaminated_and_ambiguity_exclusion(self):
+        """Tier 1.1 & 2.6: Clean NTC -> PASS (CLEAN); contaminated NTC -> FAIL (CONTAMINATION_ALERT);
+        ambiguous high-depth sites stay separate from low_coverage_intervals and excluded from compared_sites."""
+        ref_info = [{"name": "VIRUS_A", "length": 100, "sequence": "A" * 100}]
+        qc_t = {
+            "pass_depth": 100, "pass_breadth": 95.0, "pass_max_n": 5.0,
+            "warn_depth": 25, "warn_breadth": 80.0, "warn_max_n": 10.0,
+        }
+        ntc_t = {"max_breadth": 5.0, "max_depth": 5.0, "max_mapped_reads": 500}
+
+        # 1. Clean NTC (0 reads, empty consensus)
+        s_clean_ntc = {
+            "sample_id": "NTC_01",
+            "metadata": {"host": "Control"},
+            "full_depths": {"VIRUS_A": [0] * 100},
+            "coverage": {"VIRUS_A": {"mean_depth": 0.0, "coverage_breadth_10x": 0.0, "coverage_breadth_30x": 0.0, "coverage_breadth_min_cov": 0.0, "mapped_reads": 0, "coverage_profile": [], "low_coverage_intervals": [[1, 100]]}},
+            "consensus": {},
+            "variants": [],
+        }
+        parse_metrics.annotate_callable_targets_and_qc(s_clean_ntc, ref_info, [], [], 10, 10, qc_t, ntc_thresholds=ntc_t)
+        self.assertTrue(s_clean_ntc["is_control"])
+        self.assertEqual(s_clean_ntc["control_status"], "CLEAN")
+        self.assertEqual(s_clean_ntc["qc_status"], "PASS")
+        self.assertEqual(s_clean_ntc["qc_reasons"], ["clean_negative_control"])
+        self.assertTrue(s_clean_ntc["consensus"]["VIRUS_A"]["omitted_unmapped"])
+        self.assertEqual(s_clean_ntc["consensus"]["VIRUS_A"]["sequence"], "")
+
+        # 2. Contaminated Blank (metadata type=control, 1200 mapped reads, 40% breadth)
+        s_bad_ntc = {
+            "sample_id": "Sample_Water",
+            "metadata": {"type": "control"},
+            "full_depths": {"VIRUS_A": [50] * 40 + [0] * 60},
+            "coverage": {"VIRUS_A": {"mean_depth": 20.0, "coverage_breadth_10x": 40.0, "coverage_breadth_30x": 40.0, "coverage_breadth_min_cov": 40.0, "mapped_reads": 1200, "coverage_profile": [], "low_coverage_intervals": [[41, 100]]}},
+            "consensus": {"VIRUS_A": {"length": 40, "gc_content": 0.0, "n_content": 0.0, "sequence": "A" * 40}},
+            "variants": [],
+        }
+        parse_metrics.annotate_callable_targets_and_qc(s_bad_ntc, ref_info, [], [], 10, 10, qc_t, ntc_thresholds=ntc_t)
+        self.assertTrue(s_bad_ntc["is_control"])
+        self.assertEqual(s_bad_ntc["control_status"], "CONTAMINATION_ALERT")
+        self.assertEqual(s_bad_ntc["qc_status"], "FAIL")
+        self.assertIn("CONTAMINATION_ALERT", s_bad_ntc["qc_reasons"])
+
+        # 3. Positive control must NOT be treated as a negative control
+        self.assertFalse(parse_metrics.is_negative_control("PosCtrl_1", {"type": "positive_control"}))
+        self.assertTrue(parse_metrics.is_negative_control("SynthNTC", {}))
+        self.assertTrue(parse_metrics.is_negative_control("BLANK_2", {}))
+
+        # 4. High-depth ambiguous mask sites excluded from compared_sites and kept distinct from low_coverage_intervals
+        s_a = {
+            "sample_id": "ClinA",
+            "full_depths": {"VIRUS_A": [200] * 100},
+            "coverage": {"VIRUS_A": {"mean_depth": 200.0, "coverage_breadth_10x": 100.0, "coverage_breadth_30x": 100.0, "coverage_breadth_min_cov": 100.0, "mapped_reads": 500, "coverage_profile": [], "low_coverage_intervals": []}},
+            "consensus": {"VIRUS_A": {"length": 100, "gc_content": 0.0, "n_content": 3.0, "sequence": "A" * 49 + "NNN" + "A" * 48}},
+            "ambiguous_mask_intervals": [{"reference": "VIRUS_A", "start": 50, "end": 52}],
+            "variants": [],
+        }
+        s_b = {
+            "sample_id": "ClinB",
+            "full_depths": {"VIRUS_A": [200] * 100},
+            "coverage": {"VIRUS_A": {"mean_depth": 200.0, "coverage_breadth_10x": 100.0, "coverage_breadth_30x": 100.0, "coverage_breadth_min_cov": 100.0, "mapped_reads": 500, "coverage_profile": [], "low_coverage_intervals": []}},
+            "consensus": {"VIRUS_A": {"length": 100, "gc_content": 0.0, "n_content": 0.0, "sequence": "A" * 100}},
+            "ambiguous_mask_intervals": [],
+            "variants": [],
+        }
+        ambig_a = parse_metrics.collect_ambiguous_mask_positions(s_a, {"VIRUS_A": 100})
+        parse_metrics.annotate_callable_targets_and_qc(s_a, ref_info, [], [], 10, 10, qc_t, ambig_pos_by_ref=ambig_a)
+        parse_metrics.annotate_callable_targets_and_qc(s_b, ref_info, [], [], 10, 10, qc_t)
+        self.assertEqual(s_a["coverage"]["VIRUS_A"]["low_coverage_intervals"], [])
+        self.assertEqual(s_a["consensus"]["VIRUS_A"]["ambiguous_n_count"], 3)
+        self.assertEqual(s_a["consensus"]["VIRUS_A"]["internal_n_count"], 3)
+
+        _, _, _, _, sites_mat = parse_metrics.calculate_distance_matrices({"ClinA": s_a, "ClinB": s_b}, ref_info, min_cov=10)
+        self.assertEqual(sites_mat["VIRUS_A"][0][1], 97)
+
+    def test_cohort_flat_deliverables_single_and_multi_ref(self):
+        """Tier 1.4: write_cohort_deliverables emits TSV summaries and per-ref/combined FASTAs excluding controls from PASS."""
+        with tempfile.TemporaryDirectory() as td:
+            report = {
+                "references": [
+                    {"name": "RSV_A", "length": 20, "sequence": "A" * 20},
+                    {"name": "RSV_B", "length": 20, "sequence": "C" * 20},
+                ],
+                "samples": [
+                    {
+                        "sample_id": "S1",
+                        "is_control": False,
+                        "control_status": None,
+                        "qc_status": "PASS",
+                        "qc_reasons": ["meets_all_pass_thresholds"],
+                        "primary_reference": "RSV_A",
+                        "qc": {"raw_reads": 100, "trimmed_reads": 95},
+                        "coverage": {
+                            "RSV_A": {"mapped_reads": 90, "callable_mean_depth": 200.0, "callable_breadth_min_cov": 100.0, "mean_depth": 200.0, "coverage_breadth_min_cov": 100.0, "qc_status": "PASS"},
+                            "RSV_B": {"mapped_reads": 0, "callable_mean_depth": 0.0, "callable_breadth_min_cov": 0.0, "mean_depth": 0.0, "coverage_breadth_min_cov": 0.0, "qc_status": "FAIL"},
+                        },
+                        "consensus": {
+                            "RSV_A": {"length": 20, "internal_n_count": 0, "internal_n_content": 0.0, "ambiguous_n_count": 0, "terminal_n_count": 0, "sequence": "ACGT" * 5},
+                            "RSV_B": {"length": 0, "internal_n_count": 20, "internal_n_content": 100.0, "ambiguous_n_count": 0, "terminal_n_count": 0, "sequence": "", "omitted_unmapped": True},
+                        },
+                        "variants": [{
+                            "reference": "RSV_A", "position": 5, "ref": "A", "alt": "G", "depth": 200, "frequency": 0.99,
+                            "quality": 220.0, "is_consensus": True, "gene": "G", "type": "Coding", "aa_change": "K2R",
+                            "consequences": [{"gene": "G", "effect": "missense"}],
+                        }],
+                        "consensus_large_indels": [],
+                        "di_junctions": [],
+                    },
+                    {
+                        "sample_id": "NTC",
+                        "is_control": True,
+                        "control_status": "CLEAN",
+                        "qc_status": "PASS",
+                        "qc_reasons": ["clean_negative_control"],
+                        "primary_reference": "RSV_A",
+                        "qc": {"raw_reads": 0, "trimmed_reads": 0},
+                        "coverage": {
+                            "RSV_A": {"mapped_reads": 0, "callable_mean_depth": 0.0, "callable_breadth_min_cov": 0.0, "mean_depth": 0.0, "coverage_breadth_min_cov": 0.0, "qc_status": "PASS"},
+                            "RSV_B": {"mapped_reads": 0, "callable_mean_depth": 0.0, "callable_breadth_min_cov": 0.0, "mean_depth": 0.0, "coverage_breadth_min_cov": 0.0, "qc_status": "PASS"},
+                        },
+                        "consensus": {
+                            "RSV_A": {"length": 0, "internal_n_count": 20, "internal_n_content": 100.0, "ambiguous_n_count": 0, "terminal_n_count": 0, "sequence": "", "omitted_unmapped": True},
+                            "RSV_B": {"length": 0, "internal_n_count": 20, "internal_n_content": 100.0, "ambiguous_n_count": 0, "terminal_n_count": 0, "sequence": "", "omitted_unmapped": True},
+                        },
+                        "variants": [],
+                        "consensus_large_indels": [],
+                        "di_junctions": [],
+                    },
+                ],
+            }
+            parse_metrics.write_cohort_deliverables(td, report)
+            with open(os.path.join(td, "viromics_qc_summary.tsv")) as f:
+                qc_lines = f.read().splitlines()
+            self.assertEqual(len(qc_lines), 3)
+            self.assertIn("NTC\ttrue\tCLEAN\tPASS", qc_lines[1])
+            self.assertIn("S1\tfalse\t\tPASS", qc_lines[2])
+
+            with open(os.path.join(td, "viromics_variants.tsv")) as f:
+                var_lines = f.read().splitlines()
+            self.assertEqual(len(var_lines), 2)
+            self.assertIn("S1\tRSV_A\t5\tA\tG", var_lines[1])
+
+            with open(os.path.join(td, "viromics_consensus_pass.fasta")) as f:
+                pass_combined = f.read()
+            self.assertIn(">S1_RSV_A\n", pass_combined)
+            self.assertNotIn("RSV_B", pass_combined)
+            self.assertNotIn("NTC", pass_combined)
+
+            # Per-reference multi-FASTA uses clean >{sample_id} reference={ref_name} header
+            with open(os.path.join(td, "viromics_consensus_pass_RSV_A.fasta")) as f:
+                pass_a = f.read()
+            self.assertIn(">S1 reference=RSV_A\n", pass_a)
+            self.assertEqual(os.path.getsize(os.path.join(td, "viromics_consensus_pass_RSV_B.fasta")), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

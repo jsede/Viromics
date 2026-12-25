@@ -1,6 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Filter, Download, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { deduplicateConsequences, formatConsequences, formatDepth, formatMetric } from '../utils/reportSchema';
+import {
+  Search,
+  Filter,
+  Download,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Check,
+} from 'lucide-react';
+import { deduplicateConsequences, formatConsequences, formatDepth, formatMetric, formatVariantAllele } from '../utils/reportSchema';
 import { formatVariantsCsv, triggerBrowserDownload } from '../utils/exporters';
 
 export default function VariantTable({ variants, sampleId }) {
@@ -9,6 +20,8 @@ export default function VariantTable({ variants, sampleId }) {
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [sortField, setSortField] = useState('position');
   const [sortAsc, setSortAsc] = useState(true);
+  const [expandedRows, setExpandedRows] = useState(() => new Set());
+  const [copiedKey, setCopiedKey] = useState(null);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
@@ -16,6 +29,48 @@ export default function VariantTable({ variants, sampleId }) {
   useEffect(() => {
     setCurrentPage(1);
   }, [sampleId, searchTerm, geneFilter, typeFilter]);
+
+  useEffect(() => {
+    setExpandedRows(new Set());
+    setCopiedKey(null);
+  }, [sampleId]);
+
+  const toggleRowExpanded = (rowKey) => {
+    setExpandedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowKey)) {
+        next.delete(rowKey);
+      } else {
+        next.add(rowKey);
+      }
+      return next;
+    });
+  };
+
+  const handleCopySequence = async (rowKey, seq) => {
+    if (!seq) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(seq);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = seq;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'absolute';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedKey(rowKey);
+      window.setTimeout(() => {
+        setCopiedKey((cur) => (cur === rowKey ? null : cur));
+      }, 1800);
+    } catch {
+      // Ignore clipboard permission errors in restricted contexts
+    }
+  };
 
   if (!variants || variants.length === 0) {
     return (
@@ -54,12 +109,14 @@ export default function VariantTable({ variants, sampleId }) {
     const aaStr = v.aa_change || '';
     const statusStr = v.status || '';
     const q = searchTerm.toLowerCase();
+    const alleleFmt = formatVariantAllele(v);
     const matchesSearch =
       !q ||
       v.position.toString().includes(searchTerm) ||
       geneStr.toLowerCase().includes(q) ||
       aaStr.toLowerCase().includes(q) ||
       statusStr.toLowerCase().includes(q) ||
+      alleleFmt.label.toLowerCase().includes(q) ||
       cons.some((c) => `${c.gene} ${c.label}`.toLowerCase().includes(q)) ||
       `${v.ref}>${v.alt}`.toLowerCase().includes(q);
 
@@ -202,81 +259,188 @@ export default function VariantTable({ variants, sampleId }) {
           </thead>
           <tbody>
             {paginatedVariants.length > 0 ? (
-              paginatedVariants.map((v, idx) => {
+              paginatedVariants.map((v) => {
                 const dedupCons = deduplicateConsequences(formatConsequences(v));
+                const alleleFmt = formatVariantAllele(v);
+                const rowKey = `${v.reference || ''}:${v.position}:${v.ref}>${v.alt}:${v.is_consensus ? 1 : 0}`;
+                const isExpanded = alleleFmt.isLarge && expandedRows.has(rowKey);
+                const isCopied = copiedKey === rowKey;
                 return (
-                  <tr key={idx} className="border-b border-[#E2E6EA] last:border-none hover:bg-[#F8F9FA] transition-colors">
-                    <td className="px-3.5 py-2.5 font-mono font-medium text-[#111827] whitespace-nowrap">
-                      {v.position.toLocaleString()}
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono">
-                      <div className="flex flex-col gap-1">
-                        <div className="whitespace-nowrap">
-                          <span className="text-[#6B7280]">{v.ref}</span>
-                          <span className="text-[#9CA3AF] font-semibold mx-1">&gt;</span>
-                          <span className="text-[#0F5C6E] font-bold">{v.alt}</span>
+                  <React.Fragment key={rowKey}>
+                    <tr className="border-b border-[#E2E6EA] last:border-none hover:bg-[#F8F9FA] transition-colors">
+                      <td className="px-3.5 py-2.5 font-mono font-medium text-[#111827] whitespace-nowrap align-top">
+                        {v.position.toLocaleString()}
+                      </td>
+                      <td className="px-3.5 py-2.5 font-mono max-w-[320px] align-top">
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {alleleFmt.isLarge ? (
+                              <>
+                                <span className="text-[#0F5C6E] font-bold whitespace-nowrap">
+                                  {alleleFmt.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleRowExpanded(rowKey)}
+                                  aria-expanded={isExpanded}
+                                  title={isExpanded ? 'Hide sequence drawer' : 'Inspect anchor-stripped sequence'}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-sans font-semibold rounded-[3px] border border-[#CBD2D9] bg-[#F8F9FA] text-[#4B5563] hover:border-[#0F5C6E] hover:text-[#0F5C6E] transition-colors"
+                                >
+                                  Seq
+                                  {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopySequence(rowKey, alleleFmt.sequence)}
+                                  title="Copy anchor-stripped sequence (BLAST/Geneious ready)"
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-sans font-semibold rounded-[3px] border transition-colors ${
+                                    isCopied
+                                      ? 'border-[#B5DFCE] bg-[#ECF7F2] text-[#16654A]'
+                                      : 'border-[#CBD2D9] bg-white text-[#4B5563] hover:border-[#0F5C6E] hover:text-[#0F5C6E]'
+                                  }`}
+                                >
+                                  {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                  {isCopied ? 'Copied' : 'Copy'}
+                                </button>
+                              </>
+                            ) : (
+                              <span className="whitespace-nowrap">
+                                <span className="text-[#6B7280]">{v.ref}</span>
+                                <span className="text-[#9CA3AF] font-semibold mx-1">&gt;</span>
+                                <span className="text-[#0F5C6E] font-bold">{v.alt}</span>
+                              </span>
+                            )}
+                          </div>
+                          {alleleFmt.isLarge && alleleFmt.kind === 'ins' && alleleFmt.stub && (
+                            <div
+                              className="text-[11px] font-mono text-[#6B7280] tracking-tight truncate max-w-[200px]"
+                              title={`Inserted motif preview (${alleleFmt.sequence.length} bp)`}
+                            >
+                              {alleleFmt.stub}
+                            </div>
+                          )}
+                          {(v.near_primer || v.ambiguous_overlap) && (
+                            <div className="flex flex-wrap gap-1">
+                              {v.ambiguous_overlap && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] border bg-[#FDF6E7] text-[#8C5308] border-[#EBD29B] font-semibold">
+                                  Ambiguous overlap
+                                </span>
+                              )}
+                              {v.near_primer && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-[4px] border bg-[#FDF6E7] text-[#8C5308] border-[#EBD29B]">
+                                  Near primer
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {dedupCons.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {dedupCons.map((c, cIdx) => (
+                                <span
+                                  key={cIdx}
+                                  title={c.tooltip || c.label}
+                                  className={`text-[11px] px-1.5 py-0.5 rounded-[4px] border ${
+                                    c.kind === 'unavailable'
+                                      ? 'bg-[#F1F3F5] text-[#6B7280] border-[#E2E6EA] italic'
+                                      : c.kind === 'synonymous'
+                                      ? 'bg-[#F1F3F5] text-[#5C6773] border-[#E2E6EA]'
+                                      : c.kind === 'frameshift' || c.kind === 'indel'
+                                      ? 'bg-[#FDF6E7] text-[#9A5B06] border-[#EBD29B] font-semibold'
+                                      : 'bg-[#FCEEEB] text-[#B43B2E] border-[#EBBDB8] font-semibold'
+                                  }`}
+                                >
+                                  {dedupCons.length > 1 ? `${c.gene}: ` : ''}
+                                  {c.label}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                        {dedupCons.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {dedupCons.map((c, cIdx) => (
-                              <span
-                                key={cIdx}
-                                title={c.tooltip || c.label}
-                                className={`text-[11px] px-1.5 py-0.5 rounded-[4px] border ${
-                                  c.kind === 'unavailable'
-                                    ? 'bg-[#F1F3F5] text-[#6B7280] border-[#E2E6EA] italic'
-                                    : c.kind === 'synonymous'
-                                    ? 'bg-[#F1F3F5] text-[#5C6773] border-[#E2E6EA]'
-                                    : c.kind === 'frameshift' || c.kind === 'indel'
-                                    ? 'bg-[#FDF6E7] text-[#9A5B06] border-[#EBD29B] font-semibold'
-                                    : 'bg-[#FCEEEB] text-[#B43B2E] border-[#EBBDB8] font-semibold'
+                      </td>
+                      <td className="px-3.5 py-2.5 whitespace-nowrap align-top">
+                        <span className="px-2 py-0.5 rounded-[4px] text-[11px] font-semibold bg-[#F1F3F5] text-[#111827] border border-[#E2E6EA] font-mono">
+                          {v.gene}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-2.5 whitespace-nowrap align-top">
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-[4px] text-[11px] border font-medium bg-[#F8F9FA] text-[#4B5563] border-[#E2E6EA]">
+                            {v.type}
+                          </span>
+                          {v.is_consensus !== undefined && (
+                            <span
+                              className={`px-2 py-0.5 rounded-[4px] text-[11px] font-semibold ${
+                                v.is_consensus
+                                  ? 'bg-[#EAF3F5] text-[#0B4654] border border-[#B9D6DD]'
+                                  : 'bg-white text-[#0B4654] border border-dashed border-[#0F5C6E]'
+                              }`}
+                            >
+                              {v.is_consensus ? 'Consensus' : 'Subclonal'}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-2.5 font-mono text-right text-[#111827] whitespace-nowrap align-top">
+                        {formatDepth(v.depth, { decimals: 0 })}
+                      </td>
+                      <td
+                        className={`px-3.5 py-2.5 font-mono text-right font-semibold whitespace-nowrap align-top ${
+                          v.is_consensus === false ? 'text-[#4B5563]' : 'text-[#0F5C6E]'
+                        }`}
+                      >
+                        {(v.frequency * 100).toFixed(1)}%
+                      </td>
+                      <td className="px-3.5 py-2.5 font-mono text-right text-[#4B5563] whitespace-nowrap align-top">
+                        {formatMetric(v.quality, { decimals: 1 })}
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <tr className="border-b border-[#E2E6EA] bg-[#F8F9FA]">
+                        <td colSpan="7" className="px-4 py-3">
+                          <div className="flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-[#111827]">
+                                {alleleFmt.sequenceLabel}{' '}
+                                <span className="font-normal text-[#6B7280]">(VCF anchor stripped; BLAST/Geneious ready)</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopySequence(rowKey, alleleFmt.sequence)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-[4px] border transition-colors ${
+                                  isCopied
+                                    ? 'border-[#B5DFCE] bg-[#ECF7F2] text-[#16654A]'
+                                    : 'border-[#CBD2D9] bg-white text-[#111827] hover:border-[#0F5C6E] hover:text-[#0F5C6E]'
                                 }`}
                               >
-                                {dedupCons.length > 1 ? `${c.gene}: ` : ''}
-                                {c.label}
-                              </span>
-                            ))}
+                                {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                {isCopied ? 'Copied sequence' : 'Copy sequence'}
+                              </button>
+                            </div>
+                            {alleleFmt.kind === 'delins' ? (
+                              <div className="grid grid-cols-1 gap-1.5 font-mono text-[11px] leading-relaxed">
+                                <div className="bg-white border border-[#E2E6EA] rounded-[4px] px-3 py-2 break-all select-all text-[#4B5563]">
+                                  <span className="font-sans font-semibold text-[10px] uppercase tracking-[0.04em] text-[#6B7280] mr-2 select-none">
+                                    Ref:
+                                  </span>
+                                  {alleleFmt.refSequence}
+                                </div>
+                                <div className="bg-white border border-[#E2E6EA] rounded-[4px] px-3 py-2 break-all select-all text-[#111827]">
+                                  <span className="font-sans font-semibold text-[10px] uppercase tracking-[0.04em] text-[#0F5C6E] mr-2 select-none">
+                                    Alt:
+                                  </span>
+                                  {alleleFmt.altSequence}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="bg-white border border-[#E2E6EA] rounded-[4px] px-3 py-2 font-mono text-[11px] leading-relaxed break-all select-all text-[#111827]">
+                                {alleleFmt.sequence}
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3.5 py-2.5 whitespace-nowrap">
-                      <span className="px-2 py-0.5 rounded-[4px] text-[11px] font-semibold bg-[#F1F3F5] text-[#111827] border border-[#E2E6EA] font-mono">
-                        {v.gene}
-                      </span>
-                    </td>
-                    <td className="px-3.5 py-2.5 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded-[4px] text-[11px] border font-medium bg-[#F8F9FA] text-[#4B5563] border-[#E2E6EA]">
-                          {v.type}
-                        </span>
-                        {v.is_consensus !== undefined && (
-                          <span
-                            className={`px-2 py-0.5 rounded-[4px] text-[11px] font-semibold ${
-                              v.is_consensus
-                                ? 'bg-[#EAF3F5] text-[#0B4654] border border-[#B9D6DD]'
-                                : 'bg-white text-[#0B4654] border border-dashed border-[#0F5C6E]'
-                            }`}
-                          >
-                            {v.is_consensus ? 'Consensus' : 'Subclonal'}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono text-right text-[#111827] whitespace-nowrap">
-                      {formatDepth(v.depth, { decimals: 0 })}
-                    </td>
-                    <td
-                      className={`px-3.5 py-2.5 font-mono text-right font-semibold whitespace-nowrap ${
-                        v.is_consensus === false ? 'text-[#4B5563]' : 'text-[#0F5C6E]'
-                      }`}
-                    >
-                      {(v.frequency * 100).toFixed(1)}%
-                    </td>
-                    <td className="px-3.5 py-2.5 font-mono text-right text-[#4B5563] whitespace-nowrap">
-                      {formatMetric(v.quality, { decimals: 1 })}
-                    </td>
-                  </tr>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 );
               })
             ) : (

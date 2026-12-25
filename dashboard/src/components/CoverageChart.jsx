@@ -11,21 +11,38 @@ import {
   ReferenceLine,
   ReferenceArea,
 } from 'recharts';
-import { AlertCircle, Download } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Download, Scissors } from 'lucide-react';
 import { getInternalDropoutIntervals } from '../utils/intervals';
 import { serializeSvgElement, triggerBrowserDownload } from '../utils/exporters';
 import { computeLogScaleConfig, formatDepthAxisTick } from '../utils/chartUtils';
 import { formatDepth } from '../utils/reportSchema';
 
-const CustomTooltip = ({ active, payload, label, minCoverageThreshold = 10 }) => {
+const CustomTooltip = ({ active, payload, label, minCoverageThreshold = 10, consensusLargeIndels = [] }) => {
   if (active && payload && payload.length) {
     const data = payload[0].payload;
     const depth = data.depth;
+    const pos = Number(label) || 0;
+    const matchingDel = (consensusLargeIndels || []).find(
+      (d) => (d.svtype || 'DEL').toUpperCase() !== 'INS' && pos >= d.del_start && pos <= d.del_end
+    );
+    const matchingIns = !matchingDel
+      ? (consensusLargeIndels || []).find(
+          (d) => (d.svtype || 'DEL').toUpperCase() === 'INS' && Math.abs(pos - d.position) <= 5
+        )
+      : null;
 
     let qualityLabel = 'FAIL';
     let badgeClass = 'bg-[#FCEEEB] text-[#A62C22] border-[#EBBDB8]';
     let depthClass = 'text-[#A62C22]';
-    if (depth >= minCoverageThreshold) {
+    if (matchingDel) {
+      qualityLabel = 'CONSENSUS DEL';
+      badgeClass = 'bg-[#EAF3F5] text-[#0B4654] border-[#B9D6DD]';
+      depthClass = 'text-[#0F5C6E]';
+    } else if (matchingIns) {
+      qualityLabel = 'CONSENSUS INS';
+      badgeClass = 'bg-[#EAF3F5] text-[#0B4654] border-[#B9D6DD]';
+      depthClass = 'text-[#0F5C6E]';
+    } else if (depth >= minCoverageThreshold) {
       qualityLabel = 'PASS';
       badgeClass = 'bg-[#ECF7F2] text-[#16654A] border-[#B5DFCE]';
       depthClass = 'text-[#16654A]';
@@ -50,6 +67,18 @@ const CustomTooltip = ({ active, payload, label, minCoverageThreshold = 10 }) =>
           <p>
             Depth: <span className={`${depthClass} font-semibold`}>{formatDepth(depth, { decimals: 0 })}</span>
           </p>
+          {matchingDel && (
+            <p className="text-[#0B4654] pt-0.5 border-t border-[#E2E6EA]">
+              Deletion: {matchingDel.del_start.toLocaleString()}–{matchingDel.del_end.toLocaleString()} ({matchingDel.length} bp,{' '}
+              {(matchingDel.af * 100).toFixed(1)}% AF)
+            </p>
+          )}
+          {matchingIns && (
+            <p className="text-[#0B4654] pt-0.5 border-t border-[#E2E6EA]">
+              Insertion: {matchingIns.position.toLocaleString()} bp (+{matchingIns.length} bp,{' '}
+              {(matchingIns.af * 100).toFixed(1)}% AF)
+            </p>
+          )}
         </div>
       </div>
     );
@@ -62,6 +91,13 @@ export default function CoverageChart({
   minCoverageThreshold = 10,
   lowCoverageIntervals = null,
   callableTargetIntervals = null,
+  consensusLargeIndels = [],
+  diJunctions = [],
+  ambiguousIndelRegions = [],
+  ambiguousMaskIntervals = [],
+  ambiguousNCount = 0,
+  orphanClipWarnings = [],
+  tandemDuplications = [],
   sampleId = 'sample',
   selectedRefName = 'contig',
 }) {
@@ -153,6 +189,155 @@ export default function CoverageChart({
         </div>
       </div>
 
+      {consensusLargeIndels && consensusLargeIndels.length > 0 && (() => {
+        const hasIns = consensusLargeIndels.some((d) => (d.svtype || 'DEL').toUpperCase() === 'INS');
+        const hasDel = consensusLargeIndels.some((d) => (d.svtype || 'DEL').toUpperCase() !== 'INS');
+        const titleWord =
+          hasIns && hasDel
+            ? `Large Indels (${consensusLargeIndels.length})`
+            : hasIns
+              ? consensusLargeIndels.length === 1
+                ? 'Insertion'
+                : `Insertions (${consensusLargeIndels.length})`
+              : consensusLargeIndels.length === 1
+                ? 'Deletion'
+                : `Deletions (${consensusLargeIndels.length})`;
+        return (
+          <div className="bg-[#EAF3F5] border border-[#B9D6DD] rounded-[4px] px-3.5 py-2.5 flex items-start gap-2.5">
+            <Scissors className="w-4 h-4 text-[#0F5C6E] shrink-0 mt-0.5" />
+            <div className="flex-1 text-xs">
+              <span className="font-semibold text-[#0B4654]">
+                Consensus {titleWord} Resolved
+              </span>
+              <div className="flex flex-wrap gap-1.5 mt-1 font-mono text-[11px] tabular-nums">
+                {consensusLargeIndels.map((d, idx) => {
+                  const isIns = (d.svtype || 'DEL').toUpperCase() === 'INS';
+                  return (
+                    <span
+                      key={`cdel-${idx}`}
+                      className="inline-flex items-center gap-1 bg-white text-[#0B4654] border border-[#B9D6DD] px-2 py-0.5 rounded-[4px]"
+                    >
+                      <span>
+                        {isIns
+                          ? `Consensus Insertion: ${d.position.toLocaleString()} bp (+${d.length} bp, ${(d.af * 100).toFixed(1)}% AF)`
+                          : `Consensus Deletion: ${d.del_start.toLocaleString()}–${d.del_end.toLocaleString()} (${d.length} bp, ${(d.af * 100).toFixed(1)}% AF)`}
+                      </span>
+                      {d.near_primer && (
+                        <span className="text-[10px] text-[#8C5308] bg-[#FDF6E7] border border-[#EBD29B] px-1 rounded-[3px]">
+                          NEAR_PRIMER
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+              <span className="text-[#4B5563] block mt-1 text-[11px]">
+                {hasDel && hasIns
+                  ? 'Cleanly applied to consensus FASTA via competitive haplotype re-scoring; deleted intervals excluded from internal N-dropout penalties.'
+                  : hasIns
+                    ? 'Cleanly incorporated into consensus FASTA via competitive local haplotype re-scoring.'
+                    : 'Cleanly excised from consensus FASTA and excluded from internal N-dropout penalties.'}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
+
+      {diJunctions && diJunctions.length > 0 && (
+        <div className="bg-[#FDF6E7] border border-[#EBD29B] rounded-[4px] px-3.5 py-2.5 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-[#8C5308] shrink-0 mt-0.5" />
+          <div className="flex-1 text-xs">
+            <span className="font-semibold text-[#8C5308]">
+              Defective Interfering (DI_JUNCTION) RNA Detected ({diJunctions.length})
+            </span>
+            <span className="text-[#4B5563] block mt-0.5 font-mono text-[11px] tabular-nums">
+              {diJunctions
+                .slice(0, 4)
+                .map(
+                  (d) =>
+                    `${d.del_start.toLocaleString()}–${d.del_end.toLocaleString()} (${d.length.toLocaleString()} bp, ${(d.af * 100).toFixed(1)}% AF)`
+                )
+                .join('; ')}
+              {diJunctions.length > 4 ? ` (+${diJunctions.length - 4} more)` : ''}. Blocked from consensus FASTA by the large-indel length ceiling.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {ambiguousIndelRegions && ambiguousIndelRegions.length > 0 && (
+        <div className="bg-[#FDF6E7] border border-[#EBD29B] rounded-[4px] px-3.5 py-2.5 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-[#8C5308] shrink-0 mt-0.5" />
+          <div className="flex-1 text-xs">
+            <span className="font-semibold text-[#8C5308]">
+              Ambiguous Overlapping Deletions (AMBIGUOUS_OVERLAPPING_DEL)
+            </span>
+            <span className="text-[#4B5563] block mt-0.5 font-mono text-[11px] tabular-nums">
+              {ambiguousIndelRegions
+                .map(
+                  (r) =>
+                    `${r.start.toLocaleString()}–${r.end.toLocaleString()} (${r.competing_deletions?.length || 0} competing alleles, combined ${(r.combined_af * 100).toFixed(1)}% AF)`
+                )
+                .join('; ')}
+              . No single allele reached strict majority; excluded from consensus FASTA and retained individually in VCF.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {((tandemDuplications && tandemDuplications.length > 0) || (orphanClipWarnings && orphanClipWarnings.length > 0)) && (
+        <div className="bg-[#F8F9FA] border border-[#CBD2D9] rounded-[4px] px-3.5 py-2.5 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-[#4B5563] shrink-0 mt-0.5" />
+          <div className="flex-1 text-xs">
+            <span className="font-semibold text-[#111827]">
+              Informational Structural Clip Signatures (Consensus Unchanged)
+            </span>
+            <div className="text-[#4B5563] mt-0.5 font-mono text-[11px] tabular-nums space-y-0.5">
+              {tandemDuplications && tandemDuplications.length > 0 && (
+                <div>
+                  Tandem duplication signature:{' '}
+                  {tandemDuplications
+                    .slice(0, 3)
+                    .map(
+                      (t) =>
+                        `${t.start.toLocaleString()}–${t.end.toLocaleString()} (${t.length} bp, ${t.supporting_reads} reads${t.explained_by_translocation ? '; explained by resolved INS+DEL translocation' : ''})`
+                    )
+                    .join(', ')}
+                </div>
+              )}
+              {orphanClipWarnings && orphanClipWarnings.length > 0 && (
+                <div>
+                  Orphan soft-clip pileup (potential insertion):{' '}
+                  {orphanClipWarnings
+                    .slice(0, 3)
+                    .map((w) => `${w.position.toLocaleString()} bp (${w.side}, ${(w.clip_fraction * 100).toFixed(0)}% clipped)`)
+                    .join(', ')}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(ambiguousNCount > 0 || (ambiguousMaskIntervals && ambiguousMaskIntervals.length > 0)) && (
+        <div className="bg-[#FDF6E7] border border-[#EBD29B] rounded-[4px] px-3.5 py-2.5 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-[#8C5308] shrink-0 mt-0.5" />
+          <div className="flex-1 text-xs">
+            <span className="font-semibold text-[#8C5308]">
+              Unresolved / Split-Allele Ambiguity Masks ({ambiguousNCount.toLocaleString()} high-depth bp)
+            </span>
+            <span className="text-[#4B5563] block mt-0.5 font-mono text-[11px] tabular-nums">
+              {ambiguousMaskIntervals && ambiguousMaskIntervals.length > 0
+                ? `${ambiguousMaskIntervals
+                    .slice(0, 5)
+                    .map((iv) => (iv.start === iv.end ? `${iv.start.toLocaleString()}` : `${iv.start.toLocaleString()}–${iv.end.toLocaleString()}`))
+                    .join(', ')}${ambiguousMaskIntervals.length > 5 ? ` (+${ambiguousMaskIntervals.length - 5} more)` : ''}. `
+                : ''}
+              High-depth sites where neither REF nor any single ALT reached consensus majority were masked as &apos;N&apos; via ambiguity_mask.bed (distinct from coverage dropouts).
+            </span>
+          </div>
+        </div>
+      )}
+
       {dropoutRegions.length > 0 && (
         <div className="bg-[#FCEEEB] border border-[#EBBDB8] rounded-[4px] px-3.5 py-2.5 flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 text-[#A62C22] shrink-0 mt-0.5" />
@@ -179,6 +364,44 @@ export default function CoverageChart({
               </linearGradient>
             </defs>
             <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
+            {(consensusLargeIndels || [])
+              .filter((d) => (d.svtype || 'DEL').toUpperCase() !== 'INS')
+              .slice(0, 15)
+              .map((d, idx) => (
+                <ReferenceArea
+                  key={`cdel-area-${idx}`}
+                  x1={d.del_start}
+                  x2={d.del_end}
+                  fill="#0F5C6E"
+                  fillOpacity={0.14}
+                  stroke="#0F5C6E"
+                  strokeOpacity={0.45}
+                  strokeDasharray="3 3"
+                  ifOverflow="extendDomain"
+                />
+              ))}
+            {(consensusLargeIndels || [])
+              .filter((d) => (d.svtype || 'DEL').toUpperCase() === 'INS')
+              .slice(0, 15)
+              .map((d, idx) => (
+                <ReferenceLine
+                  key={`cins-line-${idx}`}
+                  x={d.position}
+                  stroke="#0F5C6E"
+                  strokeDasharray="3 3"
+                  strokeWidth={1.5}
+                />
+              ))}
+            {(ambiguousMaskIntervals || []).slice(0, 25).map((iv, idx) => (
+              <ReferenceArea
+                key={`ambig-${idx}`}
+                x1={iv.start}
+                x2={Math.max(iv.start + 1, iv.end)}
+                fill="#CC8400"
+                fillOpacity={0.14}
+                ifOverflow="extendDomain"
+              />
+            ))}
             {dropoutRegions.slice(0, 25).map((r, idx) => (
               <ReferenceArea
                 key={`drop-${idx}`}
@@ -203,7 +426,14 @@ export default function CoverageChart({
               stroke="#CBD2D9"
               tick={{ fill: '#4B5563', fontSize: 11 }}
             />
-            <Tooltip content={<CustomTooltip minCoverageThreshold={minCoverageThreshold} />} />
+            <Tooltip
+              content={
+                <CustomTooltip
+                  minCoverageThreshold={minCoverageThreshold}
+                  consensusLargeIndels={consensusLargeIndels}
+                />
+              }
+            />
             <Area
               type="monotone"
               dataKey="displayDepth"

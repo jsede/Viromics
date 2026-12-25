@@ -82,6 +82,7 @@ export default function PhylogeneticTree({
 
   const {
     includedSamples,
+    excludedControls = [],
     excludedLowBreadth,
     excludedOverlap,
     distMatrix,
@@ -152,7 +153,7 @@ export default function PhylogeneticTree({
     triggerBrowserDownload(fasta, `viromics_${selectedRefName || 'cohort'}_consensus.fasta`, 'text/plain;charset=utf-8;');
   };
 
-  const totalExcluded = excludedLowBreadth.length + excludedOverlap.length;
+  const totalExcluded = excludedControls.length + excludedLowBreadth.length + excludedOverlap.length;
 
   return (
     <div className="p-5 glass-panel flex flex-col gap-4">
@@ -451,12 +452,17 @@ export default function PhylogeneticTree({
         </div>
       )}
 
-      {(excludedLowBreadth.length > 0 || excludedOverlap.length > 0) && (
+      {(excludedControls.length > 0 || excludedLowBreadth.length > 0 || excludedOverlap.length > 0) && (
         <div className="border border-[#E2E6EA] bg-[#F8F9FA] rounded-[4px] px-4 py-3 flex flex-col gap-1.5">
           <span className="text-xs font-semibold text-[#A62C22]">
-            Excluded Samples (Low Breadth &lt;{minBreadth}% at &ge;{minCoverageThreshold}x or Insufficient Overlap)
+            Excluded Samples (Negative Controls, Low Breadth &lt;{minBreadth}% at &ge;{minCoverageThreshold}x, or Insufficient Overlap)
           </span>
           <div className="flex flex-wrap gap-2">
+            {excludedControls.map(({ sample }) => (
+              <span key={`ctrl-${sample.sample_id}`} className="text-[11px] bg-white border border-[#CBD2D9] text-[#111827] font-mono px-2.5 py-1 rounded-[4px] tabular-nums">
+                {sample.sample_id}: <strong className="text-[#4B5563]">Negative Control</strong>
+              </span>
+            ))}
             {excludedLowBreadth.map(({ sample, breadth }) => (
               <span key={`lb-${sample.sample_id}`} className="text-[11px] bg-white border border-[#E2E6EA] text-[#111827] font-mono px-2.5 py-1 rounded-[4px] tabular-nums">
                 {sample.sample_id}: <strong className="text-[#A62C22]">{breadth.toFixed(1)}% cov</strong>

@@ -63,15 +63,17 @@ export function formatFastaSequence(header, sequence, wrap = 60) {
 export function formatSampleFasta(sample, refName) {
   if (!sample) return '';
   const cons = getContigConsensus(sample, refName);
-  if (!cons?.sequence) return '';
+  const seq = (cons?.sequence || '').trim();
+  if (!seq || /^N+$/i.test(seq)) return '';
   const header = refName ? `${sample.sample_id}_${refName}` : sample.sample_id;
-  return formatFastaSequence(header, cons.sequence);
+  return formatFastaSequence(header, seq);
 }
 
-export function formatCohortMultiFasta(samples, refName, { minBreadth = 0 } = {}) {
+export function formatCohortMultiFasta(samples, refName, { minBreadth = 0, includeControls = false } = {}) {
   if (!Array.isArray(samples)) return '';
   const chunks = [];
   samples.forEach((sample) => {
+    if (!includeControls && sample?.is_control) return;
     if (minBreadth > 0 && getEvalBreadth(sample, refName) < minBreadth) return;
     const fasta = formatSampleFasta(sample, refName);
     if (fasta) chunks.push(fasta);

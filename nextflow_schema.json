@@ -67,6 +67,16 @@
           "format": "directory-path",
           "default": "./results",
           "description": "Output directory where pipeline results and viromics_run_report.json will be saved."
+        },
+        "save_trimmed_fastq": {
+          "type": "boolean",
+          "default": false,
+          "description": "Publish quality-trimmed FastQ files to results/ (disabled by default to avoid exporting unmapped host reads)."
+        },
+        "save_raw_bam": {
+          "type": "boolean",
+          "default": false,
+          "description": "Publish unclipped raw alignment BAMs to results/ (disabled by default; primer-trimmed viral BAMs are always published)."
         }
       }
     },
@@ -217,6 +227,60 @@
           "minimum": 0.0,
           "maximum": 1.0,
           "description": "Upper allele frequency bound (exclusive) for biallelic SNP IUPAC ambiguity calling."
+        },
+        "trim_terminal_ns": {
+          "type": "boolean",
+          "default": true,
+          "description": "Strip leading and trailing terminal 'N' runs from consensus FASTA sequences while preserving internal 'N' masks."
+        }
+      }
+    },
+    "large_indel_options": {
+      "title": "Large indel & DI-RNA junction options",
+      "type": "object",
+      "description": "Soft-clip / split-read large deletion calling, competitive haplotype re-scoring, and cell-culture DI-RNA guardrails.",
+      "properties": {
+        "enable_large_indel_calling": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable soft-clip and split-alignment large deletion / DI junction detection and competitive local re-scoring."
+        },
+        "min_large_indel_len": {
+          "type": "integer",
+          "default": 35,
+          "minimum": 15,
+          "description": "Minimum deletion size (bp) for large-indel junction calling; smaller indels are handled natively by bcftools."
+        },
+        "min_large_ins_len": {
+          "type": "integer",
+          "default": 15,
+          "minimum": 10,
+          "description": "Minimum insertion size (bp) triggering competitive local haplotype re-scoring (rescues soft-clip-biased bcftools insertions)."
+        },
+        "max_large_indel_len": {
+          "type": "integer",
+          "default": 500,
+          "minimum": 15,
+          "description": "Hard ceiling (bp) for promoting deletions into consensus FASTA (prevents dominant 1-6 kb DI particles from truncating consensus)."
+        },
+        "max_di_junction_len": {
+          "type": "integer",
+          "default": 8000,
+          "minimum": 50,
+          "description": "Upper span (bp) for logging junctions larger than max_large_indel_len as informational DI_JUNCTION records (never applied to consensus)."
+        },
+        "min_large_indel_consensus_freq": {
+          "type": "number",
+          "default": 0.6,
+          "minimum": 0.5,
+          "maximum": 1.0,
+          "description": "Strict majority allele frequency required to promote a large deletion into consensus.vcf (buffered above 0.50 against culture mixtures)."
+        },
+        "min_large_indel_reads": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 1,
+          "description": "Minimum deduplicated junction-supporting reads required to call a large deletion or DI junction."
         }
       }
     },
@@ -264,6 +328,25 @@
           "minimum": 0.0,
           "maximum": 100.0,
           "description": "Maximum internal consensus N rate (%) permitted for WARN status (above fails)."
+        },
+        "ntc_max_breadth": {
+          "type": "number",
+          "default": 5.0,
+          "minimum": 0.0,
+          "maximum": 100.0,
+          "description": "Maximum callable breadth (%) allowed in a negative control (NTC/BLANK/NEG) before triggering CONTAMINATION_ALERT."
+        },
+        "ntc_max_depth": {
+          "type": "number",
+          "default": 5.0,
+          "minimum": 0.0,
+          "description": "Maximum callable mean depth allowed in a negative control before triggering CONTAMINATION_ALERT."
+        },
+        "ntc_max_mapped_reads": {
+          "type": "integer",
+          "default": 500,
+          "minimum": 0,
+          "description": "Maximum MAPQ-filtered mapped reads allowed in a negative control before triggering CONTAMINATION_ALERT."
         }
       }
     },
@@ -274,7 +357,7 @@
       "properties": {
         "container_image": {
           "type": "string",
-          "default": "ghcr.io/jsede/viromics:2.0.2",
+          "default": "ghcr.io/jsede/viromics:2.1.0",
           "description": "Container image tag or Singularity .sif path used by -profile docker / -profile singularity."
         },
         "max_cpus": {
@@ -313,6 +396,7 @@
     { "$ref": "#/$defs/read_qc_options" },
     { "$ref": "#/$defs/alignment_primer_options" },
     { "$ref": "#/$defs/variant_consensus_options" },
+    { "$ref": "#/$defs/large_indel_options" },
     { "$ref": "#/$defs/qc_tier_options" },
     { "$ref": "#/$defs/resource_container_options" },
     { "$ref": "#/$defs/generic_options" }

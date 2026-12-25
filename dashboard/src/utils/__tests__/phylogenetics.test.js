@@ -75,37 +75,42 @@ describe('phylogenetics', () => {
       { sample_id: 'B', coverage: { ref1: { callable_breadth_min_cov: 96 } } },
       { sample_id: 'NoOverlap', coverage: { ref1: { callable_breadth_min_cov: 85 } } },
       { sample_id: 'LowBreadth', coverage: { ref1: { callable_breadth_min_cov: 45 } } },
+      { sample_id: 'ContamNTC', is_control: true, coverage: { ref1: { callable_breadth_min_cov: 99 } } },
     ];
     const report = {
-      distance_matrix_order: ['A', 'B', 'NoOverlap', 'LowBreadth'],
+      distance_matrix_order: ['A', 'B', 'NoOverlap', 'LowBreadth', 'ContamNTC'],
       distance_matrices: {
         ref1: [
-          [0.0, 0.001, null, null],
-          [0.001, 0.0, null, null],
-          [null, null, 0.0, null],
-          [null, null, null, 0.0],
+          [0.0, 0.001, null, null, 0.001],
+          [0.001, 0.0, null, null, 0.001],
+          [null, null, 0.0, null, null],
+          [null, null, null, 0.0, null],
+          [0.001, 0.001, null, null, 0.0],
         ],
       },
       snp_distance_matrices: {
         ref1: [
-          [0, 10, null, null],
-          [10, 0, null, null],
-          [null, null, 0, null],
-          [null, null, null, 0],
+          [0, 10, null, null, 10],
+          [10, 0, null, null, 10],
+          [null, null, 0, null, null],
+          [null, null, null, 0, null],
+          [10, 10, null, null, 0],
         ],
       },
       compared_sites_matrices: {
         ref1: [
-          [10000, 9950, 0, 0],
-          [9950, 10000, 0, 0],
-          [0, 0, 8500, 0],
-          [0, 0, 0, 4500],
+          [10000, 9950, 0, 0, 9900],
+          [9950, 10000, 0, 0, 9900],
+          [0, 0, 8500, 0, 0],
+          [0, 0, 0, 4500, 0],
+          [9900, 9900, 0, 0, 9900],
         ],
       },
     };
 
     const res = filterTreeSamples(samples, 'ref1', report, { minBreadth: 80, minComparedSites: 100 });
     expect(res.includedSamples.map((s) => s.sample_id)).toEqual(['A', 'B']);
+    expect(res.excludedControls.map((e) => e.sample.sample_id)).toEqual(['ContamNTC']);
     expect(res.excludedLowBreadth.map((e) => e.sample.sample_id)).toEqual(['LowBreadth']);
     expect(res.excludedOverlap.map((e) => e.sample.sample_id)).toEqual(['NoOverlap']);
     expect(res.distMatrix).toEqual([

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, ArrowUpDown, SlidersHorizontal } from 'lucide-react';
-import { deduplicateConsequences, formatConsequences, formatDepth, getEvalBreadth } from '../utils/reportSchema';
+import { deduplicateConsequences, formatConsequences, formatDepth, formatVariantAllele, getEvalBreadth } from '../utils/reportSchema';
 import { isVariantPositionLowCoverage } from '../utils/intervals';
 
 export default function MutationMatrix({
@@ -213,12 +213,16 @@ export default function MutationMatrix({
                 </th>
                 {sortedMutations.map((mut) => {
                   const primaryCons = mut.consequences[0] || null;
+                  const alleleFmt = formatVariantAllele(mut, { compact: true });
                   return (
                     <th key={mut.id} className="p-2 text-center font-mono font-medium text-[#4B5563] border-r border-[#E2E6EA] last:border-r-0 min-w-20">
                       <div className="flex flex-col items-center">
                         <span className="text-[10px] text-[#6B7280] font-semibold">{mut.gene}</span>
-                        <span className="text-[#111827] font-semibold mt-0.5 tabular-nums">
-                          {mut.ref}{mut.position}{mut.alt}
+                        <span
+                          className="text-[#111827] font-semibold mt-0.5 tabular-nums whitespace-nowrap"
+                          title={alleleFmt.isLarge ? alleleFmt.detail : undefined}
+                        >
+                          {alleleFmt.compactLabel}
                         </span>
                         {primaryCons && (
                           <span
@@ -299,7 +303,12 @@ export default function MutationMatrix({
                 <span className="font-semibold text-[#111827]">{hoveredCell.sampleId}</span>
                 <span className="text-[#CBD2D9]">·</span>
                 <span className="font-mono font-semibold text-[#111827]">
-                  g.{hoveredCell.mut.position}{hoveredCell.mut.ref}&gt;{hoveredCell.mut.alt}
+                  {(() => {
+                    const fmt = formatVariantAllele(hoveredCell.mut);
+                    return fmt.isLarge
+                      ? `${fmt.label}${fmt.stub ? ` (${fmt.stub})` : ''}`
+                      : `g.${hoveredCell.mut.position}${hoveredCell.mut.ref}>${hoveredCell.mut.alt}`;
+                  })()}
                 </span>
                 <span className="text-[10px] bg-white text-[#4B5563] border border-[#E2E6EA] font-mono px-1.5 py-0.5 rounded-[4px]">
                   {hoveredCell.mut.gene}
@@ -335,7 +344,7 @@ export default function MutationMatrix({
                 </span>
               ) : (
                 <span className="text-[#16654A] font-medium">
-                  Wild-type reference allele ({hoveredCell.mut.ref}) &ge;{minCoverageThreshold}x covered
+                  Wild-type reference allele ({hoveredCell.mut.ref.length >= 8 ? `${hoveredCell.mut.ref.slice(0, 6)}… (${hoveredCell.mut.ref.length} bp)` : hoveredCell.mut.ref}) &ge;{minCoverageThreshold}x covered
                 </span>
               )}
             </>

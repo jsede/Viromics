@@ -48,11 +48,19 @@ describe('exporters', () => {
         coverage: { ref1: { callable_breadth_min_cov: 40 } },
         consensus: { ref1: { sequence: 'NNNN' } },
       },
+      {
+        sample_id: 'NTC_contam',
+        is_control: true,
+        coverage: { ref1: { callable_breadth_min_cov: 99 } },
+        consensus: { ref1: { sequence: 'ACGT'.repeat(20) } },
+      },
     ];
     expect(formatSampleFasta(samples[0], 'ref1').startsWith('>S1_ref1\n')).toBe(true);
+    expect(formatSampleFasta(samples[1], 'ref1')).toBe('');
     const cohort = formatCohortMultiFasta(samples, 'ref1', { minBreadth: 80 });
     expect(cohort).toContain('>S1_ref1');
     expect(cohort).not.toContain('S2_low');
+    expect(cohort).not.toContain('NTC_contam');
   });
 
   it('serializes Newick trees and distance matrices with NA for null entries', () => {

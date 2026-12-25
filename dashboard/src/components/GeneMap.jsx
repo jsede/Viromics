@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Info, Download } from 'lucide-react';
-import { deduplicateConsequences, formatConsequences } from '../utils/reportSchema';
+import { deduplicateConsequences, formatConsequences, formatVariantAllele } from '../utils/reportSchema';
 import { serializeSvgElement, triggerBrowserDownload } from '../utils/exporters';
 import { getVariantConsequenceStyle } from '../utils/chartUtils';
 
@@ -245,6 +245,11 @@ export default function GeneMap({ genes, variants, refLength, sampleId = 'sample
               const x = leftPad + (v.position / safeRefLength) * plotWidth;
               const isHovered = hoveredVariant && hoveredVariant.position === v.position && hoveredVariant.alt === v.alt;
               const { color } = getVariantConsequenceStyle(v);
+              const alleleFmt = formatVariantAllele(v);
+              const delSpanX2 =
+                alleleFmt.isLarge && alleleFmt.kind === 'del'
+                  ? leftPad + (Math.min(safeRefLength, alleleFmt.delEnd) / safeRefLength) * plotWidth
+                  : null;
               return (
                 <g
                   key={idx}
@@ -255,6 +260,19 @@ export default function GeneMap({ genes, variants, refLength, sampleId = 'sample
                   onMouseLeave={() => setHoveredVariant(null)}
                   className="cursor-pointer"
                 >
+                  {delSpanX2 !== null && delSpanX2 > x + 2 && (
+                    <rect
+                      x={x}
+                      y={axisY - 4}
+                      width={Math.max(4, delSpanX2 - x)}
+                      height={8}
+                      rx="2"
+                      fill="#0F5C6E"
+                      fillOpacity={isHovered ? 0.55 : 0.3}
+                      stroke="#0F5C6E"
+                      strokeWidth="1"
+                    />
+                  )}
                   <line
                     x1={x}
                     y1={axisY}
@@ -285,7 +303,12 @@ export default function GeneMap({ genes, variants, refLength, sampleId = 'sample
                 VARIANT
               </span>
               <span className="font-mono font-semibold text-[#111827]">
-                g.{hoveredVariant.position}{hoveredVariant.ref}&gt;{hoveredVariant.alt}
+                {(() => {
+                  const fmt = formatVariantAllele(hoveredVariant);
+                  return fmt.isLarge
+                    ? `${fmt.label}${fmt.stub ? ` · ${fmt.stub}` : ''}`
+                    : `g.${hoveredVariant.position}${hoveredVariant.ref}>${hoveredVariant.alt}`;
+                })()}
               </span>
               <span className="text-[#4B5563]">
                 Gene: <strong className="text-[#111827]">{hoveredVariant.gene}</strong>

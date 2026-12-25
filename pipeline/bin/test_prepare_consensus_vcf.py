@@ -112,6 +112,65 @@ class TestPrepareConsensusVCF(unittest.TestCase):
             # Conflict at 25000 with two 0/1 SNPs (0.50 + 0.40, ref_ad=40/80=0.50 >= 0.25) -> best single 0/1
             self.assertEqual(con_map[25000], ("C", "0/1"))
 
+    def test_split_allele_ambiguity_mask_prevents_reference_bias(self):
+        """High-depth unresolved sites (REF < min_consensus_freq & no ALT >= min_consensus_freq) go into ambiguity_mask.bed."""
+        split_vcf = """##fileformat=VCFv4.2
+##contig=<ID=NC_045512.2,length=29870>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="HQ Depth">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSampleMix
+NC_045512.2\t100\t.\tA\tG\t200\tPASS\tDP=100\tGT:DP:AD\t0/1:100:70,30
+NC_045512.2\t200\t.\tC\tT\t200\tPASS\tDP=100\tGT:DP:AD\t0/1:100:35,65
+NC_045512.2\t300\t.\tG\tA\t200\tPASS\tDP=100\tGT:DP:AD\t0/1:100:10,45
+NC_045512.2\t300\t.\tG\tT\t200\tPASS\tDP=100\tGT:DP:AD\t0/1:100:10,45
+"""
+        with tempfile.TemporaryDirectory() as td:
+            in_vcf = os.path.join(td, "in.vcf")
+            rep_vcf = os.path.join(td, "rep.vcf")
+            con_vcf = os.path.join(td, "con.vcf")
+            ambig_bed = os.path.join(td, "ambig.bed")
+            li_out = os.path.join(td, "li.json")
+            with open(in_vcf, "w") as f:
+                f.write(split_vcf)
+
+            # Case A: min_consensus_freq = 0.75 -> pos 200 (35% REF / 65% ALT) AND pos 300 (10/45/45) masked; pos 100 (70% REF < 0.75) also masked!
+            args = pcv.argparse.Namespace(
+                input=in_vcf,
+                reported_out=rep_vcf,
+                consensus_out=con_vcf,
+                ambiguity_mask_out=ambig_bed,
+                large_indels_json_out=li_out,
+                min_freq=0.20,
+                min_consensus_freq=0.75,
+                min_coverage=10,
+                min_variant_qual=20.0,
+                use_iupac=False,
+                min_iupac_freq=0.25,
+                max_iupac_freq=0.75,
+            )
+            pcv.prepare_vcfs(args)
+            with open(ambig_bed) as f:
+                bed_lines = [l.strip() for l in f if l.strip()]
+            self.assertEqual(
+                bed_lines,
+                [
+                    "NC_045512.2\t99\t100",
+                    "NC_045512.2\t199\t200",
+                    "NC_045512.2\t299\t300",
+                ],
+            )
+
+            # Case B: min_consensus_freq = 0.50 -> pos 100 (70% REF >= 0.50) NOT masked, pos 200 (65% ALT promoted) NOT masked,
+            # pos 300 (10% REF / 45% A / 45% T) IS masked!
+            args.min_consensus_freq = 0.50
+            pcv.prepare_vcfs(args)
+            with open(ambig_bed) as f:
+                bed_lines_b = [l.strip() for l in f if l.strip()]
+            self.assertEqual(bed_lines_b, ["NC_045512.2\t299\t300"])
+            con_b = read_records(con_vcf)
+            self.assertEqual([int(r[1]) for r in con_b], [200])
+
 
 if __name__ == "__main__":
     unittest.main()
