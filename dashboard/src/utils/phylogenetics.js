@@ -18,7 +18,8 @@ export function filterTreeSamples(
   safeSamples.forEach((s) => {
     const br = getEvalBreadth(s, refName);
     if (s?.is_control) {
-      excludedControls.push({ sample: s, breadth: br, reason: 'negative_control' });
+      const ctrlReason = s?.control_type === 'positive_control' ? 'positive_control' : 'negative_control';
+      excludedControls.push({ sample: s, breadth: br, reason: ctrlReason });
       return;
     }
     if (br >= minBreadth) {
@@ -434,6 +435,28 @@ export function buildNeighborJoiningTree(sampleIds, matrix) {
     cur = pass2.parent.get(cur) ?? null;
   }
   path.reverse();
+
+  // Zero-distance clonal cluster (n >= 3, all pairwise distances 0): attach all leaves as a valid star tree
+  if (pass2.farD <= 0 || path.length <= 1) {
+    return {
+      id: 'nj_root',
+      name: 'Midpoint Root',
+      isLeaf: false,
+      branchLength: 0,
+      depthFromRoot: 0,
+      height: 0,
+      pairwiseDist: 0,
+      children: sampleIds.map((sid, idx) => ({
+        id: `leaf_${idx}`,
+        name: sid,
+        isLeaf: true,
+        branchLength: 0,
+        depthFromRoot: 0,
+        height: 0,
+        children: [],
+      })),
+    };
+  }
 
   const halfTotal = pass2.farD / 2;
   let accum = 0;

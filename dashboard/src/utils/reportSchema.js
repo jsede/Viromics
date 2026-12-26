@@ -446,20 +446,41 @@ export function formatDepth(val, { decimals = 1 } = {}) {
 }
 
 /**
- * Strips the leading 1-bp VCF anchor base (or shared prefix) for BLAST/Geneious-ready sequence extraction.
+ * Strips the leading (or POS-1 right-anchored) VCF anchor base for BLAST/Geneious-ready sequence extraction.
+ * Distinguishes pure deletions, pure insertions (left- or right-anchored), and complex delins replacements.
  */
 function stripVcfAnchor(ref, alt) {
-  if (!ref || !alt) return { refSeq: ref || '', altSeq: alt || '' };
+  if (!ref || !alt) {
+    return { refSeq: ref || '', altSeq: alt || '', anchorSide: null, isPureDel: false, isPureIns: false };
+  }
   if (alt.length < ref.length && ref.startsWith(alt)) {
-    return { refSeq: ref.slice(alt.length), altSeq: '' };
+    return { refSeq: ref.slice(alt.length), altSeq: '', anchorSide: 'left', isPureDel: true, isPureIns: false };
+  }
+  if (alt.length < ref.length && ref.endsWith(alt)) {
+    return {
+      refSeq: ref.slice(0, ref.length - alt.length),
+      altSeq: '',
+      anchorSide: 'right',
+      isPureDel: true,
+      isPureIns: false,
+    };
   }
   if (ref.length < alt.length && alt.startsWith(ref)) {
-    return { refSeq: '', altSeq: alt.slice(ref.length) };
+    return { refSeq: '', altSeq: alt.slice(ref.length), anchorSide: 'left', isPureDel: false, isPureIns: true };
+  }
+  if (ref.length < alt.length && alt.endsWith(ref)) {
+    return {
+      refSeq: '',
+      altSeq: alt.slice(0, alt.length - ref.length),
+      anchorSide: 'right',
+      isPureDel: false,
+      isPureIns: true,
+    };
   }
   if (ref.length > 1 && alt.length > 1 && ref[0] === alt[0]) {
-    return { refSeq: ref.slice(1), altSeq: alt.slice(1) };
+    return { refSeq: ref.slice(1), altSeq: alt.slice(1), anchorSide: 'left', isPureDel: false, isPureIns: false };
   }
-  return { refSeq: ref, altSeq: alt };
+  return { refSeq: ref, altSeq: alt, anchorSide: null, isPureDel: false, isPureIns: false };
 }
 
 /**
@@ -484,12 +505,14 @@ export function formatVariantAllele(variant, { compact = false, threshold = 8 } 
   const alt = String(variant.alt || '');
   const pos = Number(variant.position) || 0;
   const fullDetail = `${ref} > ${alt}`;
+  const parsed = stripVcfAnchor(ref, alt);
 
-  if (ref.length > alt.length && ref.length - alt.length >= threshold) {
+  if (parsed.isPureDel && ref.length - alt.length >= threshold) {
     const delLen = ref.length - alt.length;
-    const delStart = variant.del_start ?? pos + alt.length;
-    const delEnd = variant.del_end ?? pos + ref.length - 1;
-    const { refSeq } = stripVcfAnchor(ref, alt);
+    const defaultStart = parsed.anchorSide === 'right' ? pos : pos + alt.length;
+    const defaultEnd = parsed.anchorSide === 'right' ? pos + delLen - 1 : pos + ref.length - 1;
+    const delStart = variant.del_start ?? defaultStart;
+    const delEnd = variant.del_end ?? defaultEnd;
     return {
       isLarge: true,
       kind: 'del',
@@ -499,21 +522,23 @@ export function formatVariantAllele(variant, { compact = false, threshold = 8 } 
       label: compact ? `${delStart}_${delEnd}del` : `${delStart}_${delEnd}del (-${delLen} bp)`,
       compactLabel: `${delStart}_${delEnd}del (-${delLen} bp)`,
       detail: fullDetail,
-      sequence: refSeq,
-      sequenceLabel: `Deleted sequence (5′→3′, ${refSeq.length} bp)`,
+      sequence: parsed.refSeq,
+      sequenceLabel: `Deleted sequence (5′→3′, ${parsed.refSeq.length} bp)`,
       stub: null,
     };
   }
 
-  if (alt.length > ref.length && alt.length - ref.length >= threshold) {
+  if (parsed.isPureIns && alt.length - ref.length >= threshold) {
     const insLen = alt.length - ref.length;
-    const { altSeq } = stripVcfAnchor(ref, alt);
+    const altSeq = parsed.altSeq;
     const stub = altSeq.length <= 16 ? altSeq : `${altSeq.slice(0, 6)}…${altSeq.slice(-6)}`;
+    const spanLabel =
+      parsed.anchorSide === 'right' ? `${Math.max(0, pos - 1)}_${pos}ins` : `${pos}_${pos + 1}ins`;
     return {
       isLarge: true,
       kind: 'ins',
       length: insLen,
-      label: compact ? `${pos}ins+${insLen}bp` : `${pos}_${pos + 1}ins (+${insLen} bp)`,
+      label: compact ? `${pos}ins+${insLen}bp` : `${spanLabel} (+${insLen} bp)`,
       compactLabel: `${pos}ins (+${insLen} bp)`,
       detail: fullDetail,
       sequence: altSeq,
@@ -522,9 +547,8 @@ export function formatVariantAllele(variant, { compact = false, threshold = 8 } 
     };
   }
 
-  if (ref.length > 1 && alt.length > 1 && Math.max(ref.length, alt.length) >= threshold) {
+  if (!parsed.isPureDel && !parsed.isPureIns && ref.length > 1 && alt.length > 1 && Math.max(ref.length, alt.length) >= threshold) {
     const endPos = pos + Math.max(1, ref.length) - 1;
-    const { refSeq, altSeq } = stripVcfAnchor(ref, alt);
     return {
       isLarge: true,
       kind: 'delins',
@@ -532,10 +556,10 @@ export function formatVariantAllele(variant, { compact = false, threshold = 8 } 
       label: compact ? `${pos}_${endPos}delins` : `${pos}_${endPos}delins (${ref.length}→${alt.length} bp)`,
       compactLabel: `${pos}_${endPos}delins`,
       detail: fullDetail,
-      sequence: altSeq || refSeq,
-      refSequence: refSeq,
-      altSequence: altSeq,
-      sequenceLabel: `Replacement sequence (5′→3′, ${refSeq.length}→${altSeq.length} bp)`,
+      sequence: parsed.altSeq || parsed.refSeq,
+      refSequence: parsed.refSeq,
+      altSequence: parsed.altSeq,
+      sequenceLabel: `Replacement sequence (5′→3′, ${parsed.refSeq.length}→${parsed.altSeq.length} bp)`,
       stub: null,
     };
   }
@@ -617,15 +641,21 @@ export function isControlSample(sample) {
   return Boolean(sample?.is_control);
 }
 
+export function getControlType(sample) {
+  if (!sample?.is_control) return null;
+  return sample.control_type === 'positive_control' ? 'positive_control' : 'negative_control';
+}
+
 export function getControlContaminationAlerts(report) {
   if (Array.isArray(report?.control_contamination_alerts)) {
     return report.control_contamination_alerts;
   }
   return (report?.samples || [])
-    .filter((s) => s?.is_control && s?.control_status === 'CONTAMINATION_ALERT')
+    .filter((s) => s?.is_control && s?.control_type !== 'positive_control' && s?.control_status === 'CONTAMINATION_ALERT')
     .map((s) => ({
       sample_id: s.sample_id,
       primary_reference: s.primary_reference || null,
+      triggering_reference: s.primary_reference || null,
       mapped_reads: getMappedReads(s, s.primary_reference) ?? 0,
       callable_mean_depth: getEvalDepth(s, s.primary_reference),
       callable_breadth_min_cov: getEvalBreadth(s, s.primary_reference),

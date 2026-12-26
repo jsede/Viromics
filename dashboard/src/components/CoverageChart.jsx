@@ -102,6 +102,7 @@ export default function CoverageChart({
   selectedRefName = 'contig',
 }) {
   const [selectedYScale, setSelectedYScale] = useState('log');
+  const [brushWindow, setBrushWindow] = useState(null);
   const chartContainerRef = useRef(null);
 
   const totalLength = coverageData && coverageData.length > 0 ? coverageData[coverageData.length - 1].pos : 0;
@@ -136,6 +137,37 @@ export default function CoverageChart({
     ...d,
     displayDepth: selectedYScale === 'log' ? Math.log10(Math.max(1, d.depth)) : d.depth,
   }));
+
+  const fullMaxCoord = Math.max(
+    1,
+    totalLength,
+    ...(consensusLargeIndels || []).map((d) => Number(d.del_end ?? d.position) || 0),
+    ...(ambiguousMaskIntervals || []).map((iv) => Number(iv.end) || 0),
+    ...dropoutRegions.map((r) => Number(r.end) || 0)
+  );
+
+  const seriesKey = `${sampleId}::${selectedRefName}::${chartData.length}::${totalLength}`;
+  const activeStartIdx =
+    brushWindow && brushWindow.key === seriesKey
+      ? Math.max(0, Math.min(chartData.length - 1, brushWindow.startIndex))
+      : 0;
+  const activeEndIdx =
+    brushWindow && brushWindow.key === seriesKey
+      ? Math.max(activeStartIdx, Math.min(chartData.length - 1, brushWindow.endIndex))
+      : chartData.length - 1;
+
+  const isZoomed = activeStartIdx > 0 || activeEndIdx < chartData.length - 1;
+  const xDomain = isZoomed
+    ? [
+        chartData[activeStartIdx]?.pos ?? 1,
+        Math.max((chartData[activeStartIdx]?.pos ?? 1) + 1, chartData[activeEndIdx]?.pos ?? fullMaxCoord),
+      ]
+    : [1, fullMaxCoord];
+
+  const handleBrushChange = (range) => {
+    if (!range || typeof range.startIndex !== 'number' || typeof range.endIndex !== 'number') return;
+    setBrushWindow({ key: seriesKey, startIndex: range.startIndex, endIndex: range.endIndex });
+  };
 
   const cutoffY = selectedYScale === 'log' ? Math.log10(Math.max(1, safeThreshold)) : safeThreshold;
 
@@ -377,7 +409,7 @@ export default function CoverageChart({
                   stroke="#0F5C6E"
                   strokeOpacity={0.45}
                   strokeDasharray="3 3"
-                  ifOverflow="extendDomain"
+                  ifOverflow="hidden"
                 />
               ))}
             {(consensusLargeIndels || [])
@@ -390,6 +422,7 @@ export default function CoverageChart({
                   stroke="#0F5C6E"
                   strokeDasharray="3 3"
                   strokeWidth={1.5}
+                  ifOverflow="hidden"
                 />
               ))}
             {(ambiguousMaskIntervals || []).slice(0, 25).map((iv, idx) => (
@@ -399,7 +432,7 @@ export default function CoverageChart({
                 x2={Math.max(iv.start + 1, iv.end)}
                 fill="#CC8400"
                 fillOpacity={0.14}
-                ifOverflow="extendDomain"
+                ifOverflow="hidden"
               />
             ))}
             {dropoutRegions.slice(0, 25).map((r, idx) => (
@@ -409,12 +442,15 @@ export default function CoverageChart({
                 x2={r.end}
                 fill="#C0392B"
                 fillOpacity={0.1}
-                ifOverflow="extendDomain"
+                ifOverflow="hidden"
               />
             ))}
             <XAxis
+              type="number"
               dataKey="pos"
-              tickFormatter={(tick) => (totalLength < 5000 ? `${tick}` : `${(tick / 1000).toFixed(1)}k`)}
+              domain={xDomain}
+              allowDataOverflow
+              tickFormatter={(tick) => (fullMaxCoord < 5000 ? `${Math.round(tick)}` : `${(tick / 1000).toFixed(1)}k`)}
               stroke="#CBD2D9"
               tick={{ fill: '#4B5563', fontSize: 11 }}
             />
@@ -460,7 +496,10 @@ export default function CoverageChart({
               height={28}
               stroke="#CBD2D9"
               fill="#F1F3F5"
-              tickFormatter={(tick) => (totalLength < 5000 ? `${tick}` : `${(tick / 1000).toFixed(1)}k`)}
+              startIndex={activeStartIdx}
+              endIndex={activeEndIdx}
+              onChange={handleBrushChange}
+              tickFormatter={(tick) => (fullMaxCoord < 5000 ? `${tick}` : `${(tick / 1000).toFixed(1)}k`)}
               travellerWidth={8}
             />
           </AreaChart>

@@ -455,12 +455,15 @@ export default function PhylogeneticTree({
       {(excludedControls.length > 0 || excludedLowBreadth.length > 0 || excludedOverlap.length > 0) && (
         <div className="border border-[#E2E6EA] bg-[#F8F9FA] rounded-[4px] px-4 py-3 flex flex-col gap-1.5">
           <span className="text-xs font-semibold text-[#A62C22]">
-            Excluded Samples (Negative Controls, Low Breadth &lt;{minBreadth}% at &ge;{minCoverageThreshold}x, or Insufficient Overlap)
+            Excluded Samples (Controls, Low Breadth &lt;{minBreadth}% at &ge;{minCoverageThreshold}x, or Insufficient Overlap)
           </span>
           <div className="flex flex-wrap gap-2">
-            {excludedControls.map(({ sample }) => (
+            {excludedControls.map(({ sample, reason }) => (
               <span key={`ctrl-${sample.sample_id}`} className="text-[11px] bg-white border border-[#CBD2D9] text-[#111827] font-mono px-2.5 py-1 rounded-[4px] tabular-nums">
-                {sample.sample_id}: <strong className="text-[#4B5563]">Negative Control</strong>
+                {sample.sample_id}:{' '}
+                <strong className="text-[#4B5563]">
+                  {reason === 'positive_control' ? 'Positive Control' : 'Negative Control'}
+                </strong>
               </span>
             ))}
             {excludedLowBreadth.map(({ sample, breadth }) => (

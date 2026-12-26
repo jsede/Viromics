@@ -7,6 +7,7 @@ process AGGREGATE_METRICS {
     path bams
     path vcfs
     path consensuses
+    path low_cov_masks
     path large_indels_jsons
     path reference
     path gff
@@ -46,6 +47,8 @@ process AGGREGATE_METRICS {
     def bam_list = bams.findAll { it.name.endsWith('.bam') }.join(',')
     def vcf_list = vcfs.join(',')
     def consensus_list = consensuses.join(',')
+    def low_cov_masks_list = (low_cov_masks instanceof List ? low_cov_masks : [low_cov_masks]).findAll { it }.collect { it.toString() }.join(',')
+    def low_cov_masks_arg = low_cov_masks_list ? "--low-coverage-masks \"${low_cov_masks_list}\"" : ""
     def large_indels_list = (large_indels_jsons instanceof List ? large_indels_jsons : [large_indels_jsons]).findAll { it }.collect { it.toString() }.join(',')
     def large_indels_arg = large_indels_list ? "--large-indels \"${large_indels_list}\"" : ""
     def gff_arg = gff ? "--gff ${gff}" : ""
@@ -66,6 +69,7 @@ EOF
         --bams "${bam_list}" \\
         --vcfs "${vcf_list}" \\
         --consensuses "${consensus_list}" \\
+        ${low_cov_masks_arg} \\
         ${large_indels_arg} \\
         --reference "${reference}" \\
         ${gff_arg} \\

@@ -394,6 +394,37 @@ class TestTranslationPhase(unittest.TestCase):
             self.assertEqual(v["consequences"][1]["aa_change"], "AA annotation unavailable")
             self.assertEqual(v["consequences"][1]["status"], "unsupported_programmed_frameshift")
 
+    def test_a5_gene_only_gff_fails_closed_non_cds_feature(self):
+        """Opus A5 regression: GFF contigs with only 'gene' features (including UTRs) must fail closed
+        instead of translating codons from the gene start."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ref_seq = "AAAAAATGGCCTAA"  # 5-bp 5' UTR + ATG GCC TAA (M1 A2 *)
+            gff_path = os.path.join(tmpdir, "gene_only.gff")
+            with open(gff_path, "w") as f:
+                f.write("ref1\tSrc\tgene\t1\t14\t.\t+\t.\tID=g1;Name=GeneOnly\n")
+            vcf_path = os.path.join(tmpdir, "snp.vcf")
+            with open(vcf_path, "w") as f:
+                f.writelines([
+                    "##fileformat=VCFv4.2\n",
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n",
+                    "ref1\t7\t.\tT\tC\t200\tPASS\tVAF=1.0;CONSENSUS\tGT:DP:AD\t1:100:0,100\n",
+                ])
+
+            genes = parse_metrics.parse_gff(gff_path)
+            self.assertEqual(len(genes["ref1"]), 1)
+            self.assertEqual(genes["ref1"][0]["type"], "gene")
+
+            direct = parse_metrics.get_aa_change(7, "T", "C", genes["ref1"][0], ref_seq)
+            self.assertEqual(direct["aa_change"], "AA annotation unavailable")
+            self.assertEqual(direct["effect"], "unknown")
+            self.assertEqual(direct["status"], "non_cds_feature")
+
+            vars_res = parse_metrics.parse_vcf(vcf_path, genes, ref_seqs={"ref1": ref_seq})
+            self.assertEqual(len(vars_res), 1)
+            self.assertEqual(vars_res[0]["aa_change"], "AA annotation unavailable")
+            self.assertEqual(vars_res[0]["status"], "non_cds_feature")
+            self.assertEqual(vars_res[0]["consequences"][0]["status"], "non_cds_feature")
+
 
 if __name__ == "__main__":
     unittest.main()

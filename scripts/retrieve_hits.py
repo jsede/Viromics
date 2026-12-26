@@ -37,31 +37,47 @@ def parse_custom_metadata(csv_path):
     return metadata_map
 
 def parse_fasta_file(fasta_path):
-    """Simple parser to read FASTA records from file keyed by first header token."""
+    """Simple parser to read FASTA records from file keyed by first header token (and explicit reference= tag if present)."""
     records = {}
     if not os.path.exists(fasta_path):
         return records
     
     current_header = None
+    current_ref_tag = None
     current_seq = []
     with open(fasta_path, 'r') as f:
         for line in f:
             line = line.strip()
             if line.startswith(">"):
                 if current_header:
-                    records[current_header] = "".join(current_seq)
-                current_header = line[1:].split()[0] if line[1:].strip() else ""
+                    seq_str = "".join(current_seq)
+                    records[current_header] = seq_str
+                    if current_ref_tag:
+                        records[f"reference={current_ref_tag}"] = seq_str
+                tokens = line[1:].split() if line[1:].strip() else []
+                current_header = tokens[0] if tokens else ""
+                current_ref_tag = None
+                for tok in tokens[1:]:
+                    if tok.startswith("reference="):
+                        current_ref_tag = tok.split("=", 1)[1].strip()
+                        break
                 current_seq = []
             elif line:
                 current_seq.append(line)
         if current_header:
-            records[current_header] = "".join(current_seq)
+            seq_str = "".join(current_seq)
+            records[current_header] = seq_str
+            if current_ref_tag:
+                records[f"reference={current_ref_tag}"] = seq_str
     return records
 
 def find_contig_sequence(records, sample_id, ref_name):
     """Resolve consensus contig sequence using exact header matching (never substring)."""
     if not records:
         return None
+    ref_tag_key = f"reference={ref_name}"
+    if ref_tag_key in records:
+        return records[ref_tag_key]
     exact_prefixed = f"{sample_id}_{ref_name}"
     if exact_prefixed in records:
         return records[exact_prefixed]

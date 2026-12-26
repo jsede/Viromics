@@ -6,7 +6,9 @@ classifier, pairwise SNP distance engine, and schema validator.
 
 import argparse
 import csv
+import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -77,6 +79,7 @@ def parse_args():
     parser.add_argument("--bams", required=True, help="Comma-separated list of BAM files")
     parser.add_argument("--vcfs", required=True, help="Comma-separated list of VCF files")
     parser.add_argument("--consensuses", required=True, help="Comma-separated list of consensus FASTA files")
+    parser.add_argument("--low-coverage-masks", default=None, help="Optional comma-separated list of *_low_coverage_mask.bed files from CONSENSUS_GEN")
     parser.add_argument("--large-indels", help="Optional comma-separated list of *_large_indels.json files")
     parser.add_argument("--reference", required=True, help="Reference FASTA file")
     parser.add_argument("--gff", help="Optional GFF3 annotation file")
@@ -342,14 +345,15 @@ def parse_fastp(fastp_path):
     }
 
 
-def compute_low_coverage_intervals(ref_depths, threshold, excluded_0b_indices=None):
-    """Return 1-based inclusive [start, end] intervals where depth < threshold (excluding consensus-deleted bases)."""
+def compute_low_coverage_intervals(ref_depths, threshold, excluded_0b_indices=None, masked_0b_indices=None):
+    """Return 1-based inclusive [start, end] intervals where depth < threshold or consensus-masked (excluding consensus-deleted bases)."""
     intervals = []
     in_run = False
     run_start = None
     excl = excluded_0b_indices or ()
+    masked = masked_0b_indices or ()
     for idx, depth in enumerate(ref_depths):
-        is_low = (depth < threshold) and (idx not in excl)
+        is_low = ((depth < threshold) or (idx in masked)) and (idx not in excl)
         if is_low:
             if not in_run:
                 run_start = idx + 1
@@ -361,6 +365,31 @@ def compute_low_coverage_intervals(ref_depths, threshold, excluded_0b_indices=No
     if in_run:
         intervals.append([run_start, len(ref_depths)])
     return intervals
+
+
+def parse_bed_0b_positions(bed_path, ref_lengths):
+    """Parse a 0-based half-open BED file into dict[ref_name] -> set of 0-based reference indices."""
+    masked = {r: set() for r in ref_lengths}
+    if not bed_path or not os.path.exists(bed_path):
+        return masked
+    with open(bed_path, "r") as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 3:
+                continue
+            chrom = parts[0]
+            if chrom not in masked:
+                continue
+            try:
+                s0 = max(0, int(parts[1]))
+                e0 = min(ref_lengths[chrom], int(parts[2]))
+            except ValueError:
+                continue
+            if e0 > s0:
+                masked[chrom].update(range(s0, e0))
+    return masked
 
 
 def calculate_coverage(
@@ -391,6 +420,7 @@ def calculate_coverage(
         "depth",
         "-aa",
         "-J",
+        "-s",
         "-Q",
         str(min_map_qual),
         "-q",
@@ -669,6 +699,9 @@ def run_curated_aa_annotation(pos, ref, alt, model, ref_seq):
 
 def get_aa_change(pos, ref, alt, gene, ref_seq, curated_models=None):
     """Calculate codon-level amino acid change for SNPs and classify coding indels."""
+    if gene.get("type") and gene.get("type") != "CDS":
+        return {"aa_change": "AA annotation unavailable", "effect": "unknown", "status": "non_cds_feature"}
+
     if len(ref) != len(alt):
         delta = len(alt) - len(ref)
         abs_delta = abs(delta)
@@ -866,7 +899,8 @@ def parse_vcf(
 
             if parts[5] != ".":
                 try:
-                    qual = round(float(parts[5]), 1)
+                    raw_q = float(parts[5])
+                    qual = round(raw_q, 1) if math.isfinite(raw_q) else None
                 except ValueError:
                     qual = None
             else:
@@ -883,8 +917,15 @@ def parse_vcf(
                 else:
                     info[item] = True
 
+            gt_val = None
+            if len(parts) >= 10 and parts[8]:
+                fmt_map = dict(zip(parts[8].split(":"), parts[9].split(":")))
+                raw_gt = fmt_map.get("GT")
+                if raw_gt and raw_gt != ".":
+                    gt_val = raw_gt
+
             dp, af = _extract_vcf_dp_and_af(parts, info)
-            if dp <= 0 or af < min_freq:
+            if dp <= 0 or not math.isfinite(af) or af < min_freq:
                 continue
 
             if "CONSENSUS" in info:
@@ -893,6 +934,14 @@ def parse_vcf(
                 is_consensus = False
             else:
                 is_consensus = af >= min_consensus_freq
+
+            is_iupac_mixed = bool(info.get("IUPAC_MIXED")) or (
+                bool(is_consensus)
+                and ("CONSENSUS" in info)
+                and len(ref) == 1
+                and len(alt) == 1
+                and gt_val in ("0/1", "1/0", "1/2", "2/1", "0|1", "1|0", "1|2", "2|1")
+            )
 
             ref_genes = genes_annotation.get(ref_chrom, [])
             is_del = len(ref) > len(alt)
@@ -996,9 +1045,15 @@ def parse_vcf(
                 var_dict["del_end"] = del_end
             if isinstance(info.get("CALLER"), str):
                 var_dict["caller"] = info["CALLER"]
+            if gt_val is not None:
+                var_dict["genotype"] = gt_val
+            if is_iupac_mixed:
+                var_dict["iupac_mixed"] = True
             if isinstance(info.get("TLEN_SHIFT"), str):
                 try:
-                    var_dict["tlen_shift"] = float(info["TLEN_SHIFT"])
+                    raw_tlen = float(info["TLEN_SHIFT"])
+                    if math.isfinite(raw_tlen):
+                        var_dict["tlen_shift"] = raw_tlen
                 except ValueError:
                     pass
             if info.get("NEAR_PRIMER"):
@@ -1041,27 +1096,40 @@ def parse_vcf_di_junctions(vcf_path):
             ref = parts[3]
             alt = parts[4].split(",")[0]
             del_len = max(0, len(ref) - len(alt))
+            if del_len < 1 and isinstance(info.get("SVLEN"), str):
+                try:
+                    del_len = abs(int(info["SVLEN"]))
+                except ValueError:
+                    del_len = 0
+            if del_len < 1:
+                continue
             dp, af = _extract_vcf_dp_and_af(parts, info)
+            if not math.isfinite(af):
+                af = 0.0
             ad_del = int(info["AD_DEL"]) if isinstance(info.get("AD_DEL"), str) and info["AD_DEL"].isdigit() else int(round(dp * af))
             ad_ref = int(info["AD_REF"]) if isinstance(info.get("AD_REF"), str) and info["AD_REF"].isdigit() else max(0, dp - ad_del)
             tlen_shift = None
             if isinstance(info.get("TLEN_SHIFT"), str):
                 try:
-                    tlen_shift = float(info["TLEN_SHIFT"])
+                    raw_tlen = float(info["TLEN_SHIFT"])
+                    if math.isfinite(raw_tlen):
+                        tlen_shift = raw_tlen
                 except ValueError:
                     pass
+            raw_adf = info.get("SV_ADF") if isinstance(info.get("SV_ADF"), str) else info.get("ADF")
+            raw_adr = info.get("SV_ADR") if isinstance(info.get("SV_ADR"), str) else info.get("ADR")
             di_list.append({
                 "reference": chrom,
                 "position": pos,
                 "del_start": pos + len(alt),
-                "del_end": pos + len(ref) - 1,
+                "del_end": pos + len(ref) - 1 if len(ref) > len(alt) else pos + del_len,
                 "length": del_len,
                 "af": round(af, 4),
                 "depth": int(dp),
                 "ad_del": ad_del,
                 "ad_ref": ad_ref,
-                "adf": int(info["ADF"]) if isinstance(info.get("ADF"), str) and info["ADF"].isdigit() else None,
-                "adr": int(info["ADR"]) if isinstance(info.get("ADR"), str) and info["ADR"].isdigit() else None,
+                "adf": int(raw_adf) if isinstance(raw_adf, str) and raw_adf.isdigit() else None,
+                "adr": int(raw_adr) if isinstance(raw_adr, str) and raw_adr.isdigit() else None,
                 "tlen_shift": tlen_shift,
                 "caller": info.get("CALLER") if isinstance(info.get("CALLER"), str) else "vcf_di_junction",
                 "near_primer": bool(info.get("NEAR_PRIMER")),
@@ -1139,7 +1207,7 @@ def parse_metadata(metadata_path, processed_sample_ids):
     if not metadata_path or not os.path.exists(metadata_path):
         return metadata_map
 
-    with open(metadata_path, "r", encoding="utf-8") as f:
+    with open(metadata_path, "r", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         if not reader.fieldnames or "sample_id" not in reader.fieldnames:
             print("Error: Metadata CSV must contain a 'sample_id' column.", file=sys.stderr)
@@ -1359,58 +1427,172 @@ def collect_ambiguous_mask_positions(s_data, ref_lengths):
 
 
 _NEG_CONTROL_ID_RE = re.compile(
-    r"^(?:ntc|blank|neg(?:ative)?(?:[_-]?ctrl|[_-]?control)?|water|no[_-]?template)(?:$|[^a-z])"
+    r"^(?:ntc|blank|neg|water|no[_-]?template)"
     r"|(?:^|[_-]|synth)(?:ntc|blank)(?:$|[-_\d])",
     re.IGNORECASE,
 )
-_POS_CONTROL_META_TOKENS = {"positive", "positive_control", "pos_control", "pos_ctrl", "pos"}
-_NEG_CONTROL_META_TOKENS = {
-    "control",
-    "ntc",
-    "negative_control",
+_POS_CONTROL_ID_RE = re.compile(
+    r"^(?:pos(?:itive)?(?:[_-]?(?:ctrl|control))?|pc)(?:$|[^a-z])"
+    r"|^(?:pos(?:ctrl|control)|positive)",
+    re.IGNORECASE,
+)
+# Tokens valid ONLY in dedicated control-polarity columns (control_type, control)
+_CTRL_COL_POS_TOKENS = {
+    "positive",
+    "positive_control",
+    "positive control",
+    "pos_control",
+    "pos control",
+    "pos_ctrl",
+    "pos ctrl",
+    "pos",
+    "pc",
+}
+_CTRL_COL_NEG_TOKENS = {
     "negative",
+    "negative_control",
+    "negative control",
     "neg_control",
+    "neg control",
     "neg_ctrl",
+    "neg ctrl",
+    "neg",
+    "ntc",
     "blank",
     "no_template_control",
+    "no template control",
+    "no_template",
     "water",
+    "water_control",
+    "water control",
+    "extraction_blank",
+    "extraction blank",
+    "negative_template_control",
 }
+# Strict explicit control tokens allowed in general metadata columns (type, sample_type, role, host)
+# Deliberately excludes bare 'positive'/'negative' so diagnostic labels like 'PCR positive' or 'RSV-positive' stay clinical.
+_GENERAL_POS_CONTROL_TOKENS = {
+    "positive_control",
+    "positive control",
+    "pos_control",
+    "pos control",
+    "pos_ctrl",
+    "pos ctrl",
+    "pc",
+}
+_GENERAL_NEG_CONTROL_TOKENS = {
+    "negative_control",
+    "negative control",
+    "neg_control",
+    "neg control",
+    "neg_ctrl",
+    "neg ctrl",
+    "ntc",
+    "blank",
+    "no_template_control",
+    "no template control",
+    "no_template",
+    "water_control",
+    "water control",
+    "extraction_blank",
+    "extraction blank",
+    "negative_template_control",
+}
+_CLINICAL_META_TOKENS = {"clinical", "patient", "specimen", "sample"}
 
 
-def is_negative_control(sample_id, metadata=None):
-    """Identify negative / no-template controls by metadata type/host or canonical sample_id pattern."""
+def classify_sample_control_role(sample_id, metadata=None):
+    """Classify sample into 'negative_control', 'positive_control', or 'clinical' with strict semantics.
+
+    Precedence:
+      1. Dedicated control columns (`control_type`, `control`): explicit positive overrides generic control;
+         explicit negative returns negative_control; explicit false/none returns clinical.
+      2. General role columns (`type`, `sample_type`, `role`, `host`): exact explicit control tokens ONLY
+         (e.g. `positive_control`, `negative_control`, `ntc`, `blank`, `water_control`; bare 'positive'/'negative'
+         substrings such as 'PCR positive' or 'RSV-positive' NEVER trigger control classification).
+      3. Explicit clinical labels (`type=clinical`, `sample_type=clinical`, etc.) -> clinical.
+      4. Generic `control` marker (`type=control`, `host=Control`, `control=true`): checks positive ID prefix
+         first, otherwise defaults to negative_control.
+      5. Sample ID pattern matching: explicit positive prefixes (`POS*`/`PosCtrl*`/`PC_*`) vs documented
+         negative wildcards (`NTC*`/`BLANK*`/`NEG*`/`WATER*`/`NO_TEMPLATE*`/`SynthNTC`).
+    """
     meta = metadata or {}
     meta_lower = {str(k).strip().lower(): str(v).strip().lower() for k, v in meta.items() if v is not None}
 
-    for key in ("type", "sample_type", "role", "control_type"):
-        val = meta_lower.get(key, "")
-        if not val:
-            continue
-        if val in _POS_CONTROL_META_TOKENS or "positive" in val:
-            return False
-        if val in _NEG_CONTROL_META_TOKENS or "negative" in val or "blank" in val or "ntc" in val:
-            return True
-
+    # 1. Dedicated control columns (highest precedence; overrides generic type=control)
+    ctrl_type_val = meta_lower.get("control_type", "")
     ctrl_flag = meta_lower.get("control", "")
-    if ctrl_flag in {"true", "yes", "1", "ntc", "negative", "blank"}:
-        return True
-    if ctrl_flag in {"positive", "pos"}:
-        return False
+    if ctrl_type_val in _CTRL_COL_POS_TOKENS or ctrl_flag in _CTRL_COL_POS_TOKENS:
+        return "positive_control"
+    if ctrl_type_val in _CTRL_COL_NEG_TOKENS or ctrl_flag in _CTRL_COL_NEG_TOKENS:
+        return "negative_control"
+    if ctrl_flag in {"false", "no", "0", "none"} or ctrl_type_val in {"none", "na", "n/a", "false", "no", "0"}:
+        return "clinical"
 
-    host_val = meta_lower.get("host", "")
-    if host_val in {"control", "ntc", "negative_control", "blank", "water"}:
-        return True
+    # 2. General metadata columns: exact explicit control tokens only (never bare 'positive'/'negative' substrings)
+    general_keys = ("type", "sample_type", "role", "host")
+    for key in general_keys:
+        val = meta_lower.get(key, "")
+        if val in _GENERAL_POS_CONTROL_TOKENS:
+            return "positive_control"
+    for key in general_keys:
+        val = meta_lower.get(key, "")
+        if val in _GENERAL_NEG_CONTROL_TOKENS or (key == "host" and val == "water"):
+            return "negative_control"
+
+    # 3. Explicit clinical designation in role/type columns
+    for key in ("control_type", "type", "sample_type", "role"):
+        if meta_lower.get(key, "") in _CLINICAL_META_TOKENS:
+            return "clinical"
 
     sid = (sample_id or "").strip()
-    if re.match(r"^(?:pos(?:itive)?)(?:$|[^a-z])", sid, re.IGNORECASE):
-        return False
-    return bool(_NEG_CONTROL_ID_RE.search(sid))
+
+    # 4. Generic 'control' metadata (type=control, host=Control, control=true)
+    has_generic_control = (
+        ctrl_flag in {"true", "yes", "1"}
+        or any(meta_lower.get(k, "") == "control" for k in ("control_type", "type", "sample_type", "role", "host"))
+    )
+    if has_generic_control:
+        if _POS_CONTROL_ID_RE.search(sid):
+            return "positive_control"
+        return "negative_control"
+
+    # 5. Sample ID prefix/token matching
+    if _POS_CONTROL_ID_RE.search(sid):
+        return "positive_control"
+    if _NEG_CONTROL_ID_RE.search(sid):
+        return "negative_control"
+    return "clinical"
 
 
-def calculate_amplicon_coverage(amplicons, depths, min_cov, del_pos_by_ref=None):
-    """Calculate per-amplicon coverage stats using and-gated pass criteria (excluding consensus-deleted bases)."""
+def is_negative_control(sample_id, metadata=None):
+    """True if sample is classified as a negative / no-template control (NTC)."""
+    return classify_sample_control_role(sample_id, metadata) == "negative_control"
+
+
+def is_positive_control(sample_id, metadata=None):
+    """True if sample is classified as a positive control."""
+    return classify_sample_control_role(sample_id, metadata) == "positive_control"
+
+
+def calculate_amplicon_coverage(
+    amplicons,
+    depths,
+    min_cov,
+    del_pos_by_ref=None,
+    low_cov_mask_by_ref=None,
+    ambig_pos_by_ref=None,
+):
+    """Calculate per-amplicon coverage stats using and-gated pass criteria.
+
+    Observed depth stats (mean/min/median) come from trimmed BAM depths (excluding consensus deletions);
+    callable percent_bases_above_threshold also excludes consensus-masked bases (low_coverage_mask.bed
+    and ambiguity_mask.bed) so bases masked to 'N' in FASTA never count as callable.
+    """
     amplicon_metrics = []
     del_map = del_pos_by_ref or {}
+    low_cov_map = low_cov_mask_by_ref or {}
+    ambig_map = ambig_pos_by_ref or {}
     for amp in amplicons:
         chrom = amp["chrom"]
         start = amp["start"]
@@ -1423,7 +1605,10 @@ def calculate_amplicon_coverage(amplicons, depths, min_cov, del_pos_by_ref=None)
 
         clamped_end = min(end, len(chrom_depths))
         del_set = del_map.get(chrom, ())
-        amp_depths = [chrom_depths[i] for i in range(start, clamped_end) if i not in del_set]
+        low_cov_set = low_cov_map.get(chrom, ())
+        ambig_set = ambig_map.get(chrom, ())
+        amp_indices = [i for i in range(start, clamped_end) if i not in del_set]
+        amp_depths = [chrom_depths[i] for i in amp_indices]
         if not amp_depths:
             # Zero-denominator guard if entire amplicon insert is deleted in consensus
             raw_slice = chrom_depths[start:clamped_end]
@@ -1448,7 +1633,11 @@ def calculate_amplicon_coverage(amplicons, depths, min_cov, del_pos_by_ref=None)
         sorted_depths = sorted(amp_depths)
         median_depth = sorted_depths[len(sorted_depths) // 2]
 
-        bases_above = sum(1 for d in amp_depths if d >= min_cov)
+        bases_above = sum(
+            1
+            for i in amp_indices
+            if chrom_depths[i] >= min_cov and i not in low_cov_set and i not in ambig_set
+        )
         pct_above = (bases_above / len(amp_depths)) * 100.0
 
         status = "pass" if (pct_above >= 90.0 and mean_depth >= min_cov) else "fail"
@@ -1467,11 +1656,26 @@ def calculate_amplicon_coverage(amplicons, depths, min_cov, del_pos_by_ref=None)
     return amplicon_metrics
 
 
-def parse_and_calculate_amplicons(primer_bed_path, amplicons_bed_path, depths, min_cov, del_pos_by_ref=None):
+def parse_and_calculate_amplicons(
+    primer_bed_path,
+    amplicons_bed_path,
+    depths,
+    min_cov,
+    del_pos_by_ref=None,
+    low_cov_mask_by_ref=None,
+    ambig_pos_by_ref=None,
+):
     """Parse amplicon boundaries (explicit BED preferred for display, else trimmed primer inserts) and compute stats."""
     if amplicons_bed_path and os.path.exists(amplicons_bed_path):
         amplicons = parse_explicit_amplicons_bed(amplicons_bed_path)
-        return calculate_amplicon_coverage(amplicons, depths, min_cov, del_pos_by_ref=del_pos_by_ref)
+        return calculate_amplicon_coverage(
+            amplicons,
+            depths,
+            min_cov,
+            del_pos_by_ref=del_pos_by_ref,
+            low_cov_mask_by_ref=low_cov_mask_by_ref,
+            ambig_pos_by_ref=ambig_pos_by_ref,
+        )
 
     if primer_bed_path and os.path.exists(primer_bed_path):
         amplicons = parse_primer_amplicons(primer_bed_path)
@@ -1481,7 +1685,14 @@ def parse_and_calculate_amplicons(primer_bed_path, amplicons_bed_path, depths, m
                 file=sys.stderr,
             )
             sys.exit(1)
-        return calculate_amplicon_coverage(amplicons, depths, min_cov, del_pos_by_ref=del_pos_by_ref)
+        return calculate_amplicon_coverage(
+            amplicons,
+            depths,
+            min_cov,
+            del_pos_by_ref=del_pos_by_ref,
+            low_cov_mask_by_ref=low_cov_mask_by_ref,
+            ambig_pos_by_ref=ambig_pos_by_ref,
+        )
 
     return []
 
@@ -1529,13 +1740,30 @@ def annotate_callable_targets_and_qc(
     del_pos_by_ref=None,
     ambig_pos_by_ref=None,
     ntc_thresholds=None,
+    low_cov_mask_by_ref=None,
 ):
-    """Compute per-contig callable-target metrics, internal/terminal/ambiguous Ns, and QC tier classifications."""
+    """Compute per-contig callable-target metrics, internal/terminal/ambiguous Ns, and QC tier classifications.
+
+    Observed depth metrics use trimmed-BAM full_depths, while callability (low_coverage_intervals,
+    internal_n_count, callable_breadth_min_cov) incorporates the exact post-deletion-subtraction
+    consensus low_coverage_mask.bed (from pileup_bam) and ambiguity_mask_intervals so N-masked bases
+    never inflate callable breadth even under >100,000x downsampling.
+    """
     full_depths = s_data.get("full_depths", {})
     coverage = s_data.get("coverage", {})
     consensus = s_data.get("consensus", {})
     del_map = del_pos_by_ref or {}
-    ambig_map = ambig_pos_by_ref or {}
+    low_cov_map = (
+        low_cov_mask_by_ref
+        if low_cov_mask_by_ref is not None
+        else (s_data.get("low_coverage_mask_positions") or {})
+    )
+    if ambig_pos_by_ref is not None:
+        ambig_map = ambig_pos_by_ref
+    elif s_data.get("ambiguous_mask_intervals"):
+        ambig_map = collect_ambiguous_mask_positions(s_data, {r["name"]: r["length"] for r in ref_info})
+    else:
+        ambig_map = {}
     ntc_cfg = ntc_thresholds or {
         "max_breadth": 5.0,
         "max_depth": 5.0,
@@ -1552,6 +1780,7 @@ def annotate_callable_targets_and_qc(
 
     best_ref = None
     best_score = (-1.0, -1.0, -1, 1)  # (callable_breadth, callable_mean_depth, mapped_reads, -idx)
+    pruned_ambig_intervals = []
 
     for ref_idx, ref in enumerate(ref_info):
         ref_name = ref["name"]
@@ -1559,6 +1788,7 @@ def annotate_callable_targets_and_qc(
         ref_seq = ref["sequence"].upper()
         ref_depths = full_depths.get(ref_name, [0] * ref_len)
         del_set = del_map.get(ref_name, set())
+        low_cov_set = low_cov_map.get(ref_name, set())
         ambig_set = ambig_map.get(ref_name, set())
 
         if primer_by_ref.get(ref_name):
@@ -1576,12 +1806,19 @@ def annotate_callable_targets_and_qc(
             for p in range(cs, ce):
                 target_mask[p] = True
 
-        # Exclude promoted consensus deletions from callable denominator, low_coverage_intervals, and N counts
-        target_depths = [ref_depths[i] for i in range(ref_len) if target_mask[i] and i not in del_set]
+        # Exclude promoted consensus deletions from callable denominator, low_coverage_intervals, and N counts;
+        # lock callable_breadth_min_cov to exact unmasked consensus callability (excluding low_cov_set & ambig_set).
+        target_indices = [i for i in range(ref_len) if target_mask[i] and i not in del_set]
+        target_depths = [ref_depths[i] for i in target_indices]
         callable_len = len(target_depths)
         if callable_len > 0:
             callable_mean_depth = round(sum(target_depths) / callable_len, 2)
-            callable_breadth = round((sum(1 for d in target_depths if d >= min_cov) / callable_len) * 100.0, 2)
+            callable_called = sum(
+                1
+                for i in target_indices
+                if ref_depths[i] >= min_cov and i not in low_cov_set and i not in ambig_set
+            )
+            callable_breadth = round((callable_called / callable_len) * 100.0, 2)
         else:
             callable_mean_depth = 0.0
             callable_breadth = 0.0
@@ -1592,19 +1829,32 @@ def annotate_callable_targets_and_qc(
         internal_n_count = 0
         terminal_n_count = 0
         ambiguous_n_count = 0
+        hi_dp_ambig_1b = []
         for i in range(ref_len):
             if i in del_set:
                 continue
-            is_low_dp = ref_depths[i] < mask_depth
+            is_low_dp = (ref_depths[i] < mask_depth) or (i in low_cov_set)
             is_ambig = i in ambig_set
             is_ref_n = i < len(ref_seq) and ref_seq[i] == "N"
             if is_ambig and not is_low_dp:
                 ambiguous_n_count += 1
+                hi_dp_ambig_1b.append(i + 1)
             if is_low_dp or is_ambig or is_ref_n:
                 if target_mask[i]:
                     internal_n_count += 1
                 else:
                     terminal_n_count += 1
+
+        if hi_dp_ambig_1b:
+            iv_s = hi_dp_ambig_1b[0]
+            iv_e = hi_dp_ambig_1b[0]
+            for p1 in hi_dp_ambig_1b[1:]:
+                if p1 == iv_e + 1:
+                    iv_e = p1
+                else:
+                    pruned_ambig_intervals.append({"reference": ref_name, "start": iv_s, "end": iv_e})
+                    iv_s = iv_e = p1
+            pruned_ambig_intervals.append({"reference": ref_name, "start": iv_s, "end": iv_e})
 
         internal_n_rate = round((internal_n_count / callable_len) * 100.0, 2) if callable_len > 0 else 0.0
 
@@ -1618,23 +1868,32 @@ def annotate_callable_targets_and_qc(
         mapped_reads_ref = 0
         if ref_name in coverage:
             mapped_reads_ref = int(coverage[ref_name].get("mapped_reads", 0))
-            if del_set:
-                whole_depths = [ref_depths[i] for i in range(ref_len) if i not in del_set]
+            if del_set or low_cov_set or ambig_set:
+                whole_indices = [i for i in range(ref_len) if i not in del_set]
+                whole_depths = [ref_depths[i] for i in whole_indices]
                 whole_len = len(whole_depths)
                 if whole_len > 0:
-                    coverage[ref_name]["mean_depth"] = round(sum(whole_depths) / whole_len, 2)
-                    coverage[ref_name]["coverage_breadth_10x"] = round((sum(1 for d in whole_depths if d >= 10) / whole_len) * 100.0, 2)
-                    coverage[ref_name]["coverage_breadth_30x"] = round((sum(1 for d in whole_depths if d >= 30) / whole_len) * 100.0, 2)
-                    coverage[ref_name]["coverage_breadth_min_cov"] = round((sum(1 for d in whole_depths if d >= min_cov) / whole_len) * 100.0, 2)
+                    if del_set:
+                        coverage[ref_name]["mean_depth"] = round(sum(whole_depths) / whole_len, 2)
+                        coverage[ref_name]["coverage_breadth_10x"] = round((sum(1 for d in whole_depths if d >= 10) / whole_len) * 100.0, 2)
+                        coverage[ref_name]["coverage_breadth_30x"] = round((sum(1 for d in whole_depths if d >= 30) / whole_len) * 100.0, 2)
+                    whole_called = sum(
+                        1
+                        for i in whole_indices
+                        if ref_depths[i] >= min_cov and i not in low_cov_set and i not in ambig_set
+                    )
+                    coverage[ref_name]["coverage_breadth_min_cov"] = round((whole_called / whole_len) * 100.0, 2)
                 else:
                     coverage[ref_name]["mean_depth"] = 0.0
                     coverage[ref_name]["coverage_breadth_10x"] = 0.0
                     coverage[ref_name]["coverage_breadth_30x"] = 0.0
                     coverage[ref_name]["coverage_breadth_min_cov"] = 0.0
-                coverage[ref_name]["low_coverage_intervals"] = compute_low_coverage_intervals(
-                    ref_depths, mask_depth, excluded_0b_indices=del_set
-                )
-                coverage[ref_name]["consensus_deleted_bases"] = len(del_set)
+                if del_set or low_cov_set:
+                    coverage[ref_name]["low_coverage_intervals"] = compute_low_coverage_intervals(
+                        ref_depths, mask_depth, excluded_0b_indices=del_set, masked_0b_indices=low_cov_set
+                    )
+                if del_set:
+                    coverage[ref_name]["consensus_deleted_bases"] = len(del_set)
             coverage[ref_name]["callable_target_length"] = callable_len
             coverage[ref_name]["callable_target_intervals"] = [[cs + 1, ce] for cs, ce in target_intervals_0b]
             coverage[ref_name]["callable_mean_depth"] = callable_mean_depth
@@ -1668,10 +1927,15 @@ def annotate_callable_targets_and_qc(
             best_score = score
             best_ref = ref_name
 
-    is_ctrl = is_negative_control(s_data.get("sample_id", ""), s_data.get("metadata"))
-    s_data["is_control"] = is_ctrl
+    # Keep ambiguous_mask_intervals strictly to high-depth unresolved sites (excludes low-coverage dropouts)
+    if "ambiguous_mask_intervals" in s_data or pruned_ambig_intervals:
+        s_data["ambiguous_mask_intervals"] = pruned_ambig_intervals
 
-    if is_ctrl:
+    control_role = classify_sample_control_role(s_data.get("sample_id", ""), s_data.get("metadata"))
+    s_data["is_control"] = control_role in ("negative_control", "positive_control")
+    s_data["control_type"] = control_role if s_data["is_control"] else None
+
+    if control_role == "negative_control":
         max_br_ceil = float(ntc_cfg.get("max_breadth", 5.0))
         max_dp_ceil = float(ntc_cfg.get("max_depth", 5.0))
         max_reads_ceil = int(ntc_cfg.get("max_mapped_reads", 500))
@@ -1688,6 +1952,7 @@ def annotate_callable_targets_and_qc(
         if total_mapped > max_reads_ceil:
             contam_reasons.append(f"ntc_mapped_reads_above_ceiling ({total_mapped} > {max_reads_ceil})")
 
+        triggering_refs = []
         for r in ref_info:
             rname = r["name"]
             if rname not in coverage:
@@ -1701,16 +1966,36 @@ def annotate_callable_targets_and_qc(
             if c_cov["mapped_reads"] > max_reads_ceil:
                 c_reasons.append(f"ntc_mapped_reads_above_ceiling ({c_cov['mapped_reads']} > {max_reads_ceil})")
             if c_reasons:
+                triggering_refs.append((
+                    float(c_cov["callable_mean_depth"]),
+                    float(c_cov["callable_breadth_min_cov"]),
+                    int(c_cov["mapped_reads"]),
+                    rname,
+                ))
                 c_cov["qc_status"] = "FAIL"
                 c_cov["qc_reasons"] = ["CONTAMINATION_ALERT"] + c_reasons
-            elif contam_reasons and rname == best_ref:
-                c_cov["qc_status"] = "FAIL"
-                c_cov["qc_reasons"] = ["CONTAMINATION_ALERT"] + contam_reasons
             else:
                 c_cov["qc_status"] = "PASS"
                 c_cov["qc_reasons"] = ["clean_negative_control"]
 
-        s_data["primary_reference"] = best_ref or (ref_info[0]["name"] if ref_info else None)
+        triggering_refs.sort(key=lambda x: (-x[0], -x[1], -x[2], x[3]))
+        ordered_triggering_refs = [x[3] for x in triggering_refs]
+
+        if contam_reasons and not ordered_triggering_refs:
+            # Combined mapped_reads across contigs exceeded ceiling without a single contig exceeding alone
+            fallback_ref = best_ref or (ref_info[0]["name"] if ref_info else None)
+            if fallback_ref:
+                ordered_triggering_refs = [fallback_ref]
+                if fallback_ref in coverage:
+                    coverage[fallback_ref]["qc_status"] = "FAIL"
+                    coverage[fallback_ref]["qc_reasons"] = ["CONTAMINATION_ALERT"] + contam_reasons
+
+        s_data["_triggering_references"] = ordered_triggering_refs
+        s_data["primary_reference"] = (
+            ordered_triggering_refs[0]
+            if (contam_reasons and ordered_triggering_refs)
+            else (best_ref or (ref_info[0]["name"] if ref_info else None))
+        )
         if contam_reasons:
             s_data["control_status"] = "CONTAMINATION_ALERT"
             s_data["qc_status"] = "FAIL"
@@ -1721,6 +2006,8 @@ def annotate_callable_targets_and_qc(
             s_data["qc_reasons"] = ["clean_negative_control"]
         return
 
+    # Both clinical samples and positive controls use clinical QC thresholds
+    # (positive controls keep is_control=True, control_type='positive_control' so they are excluded from clinical PASS FASTA & trees)
     s_data["control_status"] = None
     if best_ref and best_ref in coverage:
         s_data["primary_reference"] = best_ref
@@ -1762,15 +2049,49 @@ def calculate_distance_matrices(samples_data, ref_info, min_cov, min_consensus_f
 
         for s in samples_list:
             depths_s = s.get("full_depths", {}).get(ref_name, [0] * ref_len)
-            vars_s = {
-                v["position"]: v["alt"]
-                for v in s.get("variants", [])
-                if v["reference"] == ref_name
-                and len(v["ref"]) == 1
-                and len(v["alt"]) == 1
-                and v.get("is_consensus", v.get("frequency", 1.0) >= min_consensus_freq)
-            }
+            ambig_positions_s = set()
+            for item in s.get("ambiguous_mask_intervals", []) or []:
+                if item.get("reference") == ref_name:
+                    ambig_positions_s.update(range(int(item.get("start", 0)), int(item.get("end", 0)) + 1))
+            # Also exclude any position masked in the exact consensus low_coverage_mask.bed (e.g. from downsampled pileup BAM)
+            for idx0 in (s.get("low_coverage_mask_positions") or {}).get(ref_name, ()):
+                ambig_positions_s.add(int(idx0) + 1)
+
+            # Collect unambiguous consensus SNPs; exclude IUPAC mixed genotypes (0/1, 1/2)
+            # and any coordinate with >1 conflicting consensus ALT from compared_sites.
+            cons_snps_by_pos = defaultdict(list)
+            for v in s.get("variants", []):
+                if (
+                    v["reference"] == ref_name
+                    and len(v["ref"]) == 1
+                    and len(v["alt"]) == 1
+                    and v.get("is_consensus", v.get("frequency", 1.0) >= min_consensus_freq)
+                ):
+                    pos = v["position"]
+                    if v.get("iupac_mixed") or v.get("genotype") in ("0/1", "1/0", "1/2", "2/1", "0|1", "1|0", "1|2", "2|1"):
+                        ambig_positions_s.add(pos)
+                    else:
+                        cons_snps_by_pos[pos].append(v["alt"].upper())
+
+            vars_s = {}
+            for pos, alts in cons_snps_by_pos.items():
+                if pos in ambig_positions_s:
+                    continue
+                unique_alts = set(alts)
+                if len(unique_alts) == 1:
+                    vars_s[pos] = next(iter(unique_alts))
+                else:
+                    ambig_positions_s.add(pos)
+
             del_positions_s = set()
+            for item in s.get("consensus_large_indels", []) or []:
+                if str(item.get("svtype", "DEL")).upper() == "INS":
+                    continue
+                if item.get("reference") == ref_name:
+                    ds = int(item.get("del_start", 0))
+                    de = int(item.get("del_end", 0))
+                    if ds > 0 and de >= ds:
+                        del_positions_s.update(range(ds, de + 1))
             for v in s.get("variants", []):
                 if (
                     v["reference"] == ref_name
@@ -1780,11 +2101,6 @@ def calculate_distance_matrices(samples_data, ref_info, min_cov, min_consensus_f
                     start_del = v["position"] + len(v["alt"])
                     end_del = v["position"] + len(v["ref"]) - 1
                     del_positions_s.update(range(start_del, end_del + 1))
-
-            ambig_positions_s = set()
-            for item in s.get("ambiguous_mask_intervals", []) or []:
-                if item.get("reference") == ref_name:
-                    ambig_positions_s.update(range(int(item.get("start", 0)), int(item.get("end", 0)) + 1))
 
             per_sample_depths.append(depths_s)
             per_sample_vars.append(vars_s)
@@ -2004,6 +2320,7 @@ def write_cohort_deliverables(cohort_dir, report):
         "consensus_large_indels",
         "di_junctions",
         "qc_reasons",
+        "control_type",
     ]
     qc_path = os.path.join(cohort_dir, "viromics_qc_summary.tsv")
     with open(qc_path, "w", newline="") as f:
@@ -2041,6 +2358,7 @@ def write_cohort_deliverables(cohort_dir, report):
                 len(s.get("consensus_large_indels", []) or []),
                 len(s.get("di_junctions", []) or []),
                 "; ".join(s.get("qc_reasons", []) or []),
+                s.get("control_type") or "",
             ])
 
     # 2. viromics_variants.tsv
@@ -2097,6 +2415,31 @@ def write_cohort_deliverables(cohort_dir, report):
                 ])
 
     # 3. Cohort multi-FASTAs (combined + per-reference when multi-ref panel)
+    #    Precompute collision-proof combined first tokens and case-insensitive safe reference filenames
+    #    before writing any output file.
+    combined_token_counts = defaultdict(int)
+    if is_multi_ref:
+        for s in samples:
+            sid = s.get("sample_id", "")
+            for rname in ref_names:
+                combined_token_counts[f"{sid}_{rname}"] += 1
+
+    safe_ref_map = {}
+    if is_multi_ref:
+        raw_safe = {rname: (re.sub(r"[^A-Za-z0-9._-]+", "_", rname).strip("_") or "ref") for rname in ref_names}
+        lower_counts = defaultdict(int)
+        for base in raw_safe.values():
+            lower_counts[base.lower()] += 1
+        for rname in ref_names:
+            base = raw_safe[rname]
+            if lower_counts[base.lower()] > 1:
+                h8 = hashlib.sha256(rname.encode("utf-8")).hexdigest()[:8]
+                safe_ref_map[rname] = f"{base}__{h8}"
+            else:
+                safe_ref_map[rname] = base
+        if len({v.lower() for v in safe_ref_map.values()}) != len(ref_names):
+            raise ValueError(f"Unresolvable per-reference FASTA filename collision across references: {ref_names}")
+
     pass_combined = []
     all_combined = []
     pass_by_ref = {r: [] for r in ref_names}
@@ -2115,7 +2458,15 @@ def write_cohort_deliverables(cohort_dir, report):
             if not seq or all(ch == "N" for ch in seq):
                 continue
 
-            combined_hdr = f"{sid}_{rname}" if is_multi_ref else f"{sid} reference={rname}"
+            if is_multi_ref:
+                base_tok = f"{sid}_{rname}"
+                if combined_token_counts[base_tok] > 1:
+                    h8 = hashlib.sha256(f"{sid}\0{rname}".encode("utf-8")).hexdigest()[:8]
+                    combined_hdr = f"{base_tok}__{h8} sample={sid} reference={rname}"
+                else:
+                    combined_hdr = base_tok
+            else:
+                combined_hdr = f"{sid} reference={rname}"
             per_ref_hdr = f"{sid} reference={rname}"
 
             all_combined.append((combined_hdr, seq))
@@ -2126,18 +2477,24 @@ def write_cohort_deliverables(cohort_dir, report):
                 pass_combined.append((combined_hdr, seq))
                 pass_by_ref[rname].append((per_ref_hdr, seq))
 
+    # Guarantee unique first tokens in combined FASTAs before writing
+    for label, recs in (("all", all_combined), ("pass", pass_combined)):
+        first_toks = [hdr.split()[0] for hdr, _ in recs]
+        if len(set(first_toks)) != len(first_toks):
+            raise ValueError(f"Duplicate FASTA header first token detected in combined {label} FASTA: {first_toks}")
+
     _write_fasta_records(os.path.join(cohort_dir, "viromics_consensus_pass.fasta"), pass_combined)
     _write_fasta_records(os.path.join(cohort_dir, "viromics_consensus_all.fasta"), all_combined)
 
     if is_multi_ref:
         for rname in ref_names:
-            safe_ref = re.sub(r"[^A-Za-z0-9._-]+", "_", rname)
+            safe_ref = safe_ref_map[rname]
             _write_fasta_records(os.path.join(cohort_dir, f"viromics_consensus_pass_{safe_ref}.fasta"), pass_by_ref[rname])
             _write_fasta_records(os.path.join(cohort_dir, f"viromics_consensus_all_{safe_ref}.fasta"), all_by_ref[rname])
 
 
 def _is_num(val):
-    return isinstance(val, (int, float)) and not isinstance(val, bool)
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
 
 
 def validate_report_schema(report):
@@ -2271,6 +2628,8 @@ def validate_report_schema(report):
             raise ValueError(f"Schema Error: Sample '{s_id}' 'primary_reference' must be string or null.")
         if "is_control" in s and not isinstance(s["is_control"], bool):
             raise ValueError(f"Schema Error: Sample '{s_id}' 'is_control' must be boolean.")
+        if "control_type" in s and s["control_type"] not in ("negative_control", "positive_control", None):
+            raise ValueError(f"Schema Error: Sample '{s_id}' invalid 'control_type': {s['control_type']}.")
         if "control_status" in s and s["control_status"] not in ("CLEAN", "CONTAMINATION_ALERT", None):
             raise ValueError(f"Schema Error: Sample '{s_id}' invalid 'control_status': {s['control_status']}.")
         if "ambiguous_mask_intervals" in s and not isinstance(s["ambiguous_mask_intervals"], list):
@@ -2415,6 +2774,14 @@ def main():
         if sample_id in samples_data:
             samples_data[sample_id]["consensus"] = parse_consensus(cons_f, sample_id, ref_names=ref_names_list)
 
+    low_cov_mask_files = sorted([p.strip() for p in args.low_coverage_masks.split(",") if p.strip()]) if args.low_coverage_masks else []
+    for mask_f in low_cov_mask_files:
+        if not os.path.exists(mask_f):
+            continue
+        sample_id = os.path.basename(mask_f).replace("_low_coverage_mask.bed", "")
+        if sample_id in samples_data:
+            samples_data[sample_id]["low_coverage_mask_positions"] = parse_bed_0b_positions(mask_f, ref_lengths)
+
     metadata_map = parse_metadata(args.metadata, list(samples_data.keys()))
 
     primer_amplicons = parse_primer_amplicons(args.primers) if args.primers else []
@@ -2451,6 +2818,7 @@ def main():
 
         del_pos_by_ref = collect_consensus_deletion_positions(s_data, ref_lengths)
         ambig_pos_by_ref = collect_ambiguous_mask_positions(s_data, ref_lengths)
+        low_cov_mask_by_ref = s_data.get("low_coverage_mask_positions") or {}
 
         s_data["amplicons"] = []
         if (args.primers or args.amplicons_bed) and "full_depths" in s_data:
@@ -2460,6 +2828,8 @@ def main():
                 s_data["full_depths"],
                 args.min_coverage,
                 del_pos_by_ref=del_pos_by_ref,
+                low_cov_mask_by_ref=low_cov_mask_by_ref,
+                ambig_pos_by_ref=ambig_pos_by_ref,
             )
         annotate_callable_targets_and_qc(
             s_data,
@@ -2472,17 +2842,26 @@ def main():
             del_pos_by_ref=del_pos_by_ref,
             ambig_pos_by_ref=ambig_pos_by_ref,
             ntc_thresholds=ntc_thresholds,
+            low_cov_mask_by_ref=low_cov_mask_by_ref,
         )
-        if s_data.get("is_control") and s_data.get("control_status") == "CONTAMINATION_ALERT":
+        triggering_refs = s_data.pop("_triggering_references", [])
+        if (
+            s_data.get("is_control")
+            and s_data.get("control_type") != "positive_control"
+            and s_data.get("control_status") == "CONTAMINATION_ALERT"
+        ):
             pref = s_data.get("primary_reference")
-            cov_best = (s_data.get("coverage", {}) or {}).get(pref, {}) if pref else {}
+            alert_ref = triggering_refs[0] if triggering_refs else pref
+            cov_alert = (s_data.get("coverage", {}) or {}).get(alert_ref, {}) if alert_ref else {}
             total_mapped = sum(int(c.get("mapped_reads", 0)) for c in (s_data.get("coverage", {}) or {}).values())
             control_contamination_alerts.append({
                 "sample_id": sample_id,
                 "primary_reference": pref,
+                "triggering_reference": alert_ref,
+                "triggering_references": triggering_refs,
                 "mapped_reads": total_mapped,
-                "callable_mean_depth": cov_best.get("callable_mean_depth", 0.0),
-                "callable_breadth_min_cov": cov_best.get("callable_breadth_min_cov", 0.0),
+                "callable_mean_depth": cov_alert.get("callable_mean_depth", 0.0),
+                "callable_breadth_min_cov": cov_alert.get("callable_breadth_min_cov", 0.0),
                 "reasons": [r for r in (s_data.get("qc_reasons", []) or []) if r != "CONTAMINATION_ALERT"],
             })
 
@@ -2500,8 +2879,8 @@ def main():
     )
 
     for s in samples_data.values():
-        if "full_depths" in s:
-            del s["full_depths"]
+        s.pop("full_depths", None)
+        s.pop("low_coverage_mask_positions", None)
 
     run_config = load_run_config(args, min_consensus_depth)
     software_versions = parse_versions_files(args.versions, pipeline_version=run_config.get("pipeline_version"))
@@ -2526,7 +2905,7 @@ def main():
     validate_report_schema(report)
 
     with open(args.output, "w") as f:
-        json.dump(report, f, indent=2)
+        json.dump(report, f, indent=2, allow_nan=False)
 
     if args.cohort_dir:
         write_cohort_deliverables(args.cohort_dir, report)

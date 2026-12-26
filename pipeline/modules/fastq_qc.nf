@@ -35,7 +35,7 @@ process FASTQ_QC {
             --trim_poly_g \\
             -q ${min_base_qual} \\
             -l ${min_clipped_len}
-        fastp --version 2>&1 | head -n 1 | sed 's/^fastp /fastp: /' > versions_fastq_qc.yml
+        fastp --version 2>&1 | awk 'NR==1 {sub(/^fastp /, "fastp: "); print}' > versions_fastq_qc.yml
         """
     } else {
         // Single-end ONT QC via fastplong (mean Phred quality + length limits; -A prevents false auto-trimming of conserved amplicon ends)
@@ -53,7 +53,7 @@ process FASTQ_QC {
                 -l ${ont_min_length} \\
                 ${max_len_opt} \\
                 -a ${ont_adapter_fasta}
-            fastplong --version 2>&1 | head -n 1 | sed 's/^fastplong /fastplong: /' > versions_fastq_qc.yml
+            fastplong --version 2>&1 | awk 'NR==1 {sub(/^fastplong /, "fastplong: "); print}' > versions_fastq_qc.yml
             """
         } else if (ont_adapter) {
             """
@@ -68,7 +68,7 @@ process FASTQ_QC {
                 -l ${ont_min_length} \\
                 ${max_len_opt} \\
                 -a ont_adapter_tmp.fasta
-            fastplong --version 2>&1 | head -n 1 | sed 's/^fastplong /fastplong: /' > versions_fastq_qc.yml
+            fastplong --version 2>&1 | awk 'NR==1 {sub(/^fastplong /, "fastplong: "); print}' > versions_fastq_qc.yml
             """
         } else {
             """
@@ -82,7 +82,7 @@ process FASTQ_QC {
                 -l ${ont_min_length} \\
                 ${max_len_opt} \\
                 ${adapter_disable_opt}
-            fastplong --version 2>&1 | head -n 1 | sed 's/^fastplong /fastplong: /' > versions_fastq_qc.yml
+            fastplong --version 2>&1 | awk 'NR==1 {sub(/^fastplong /, "fastplong: "); print}' > versions_fastq_qc.yml
             """
         }
     }

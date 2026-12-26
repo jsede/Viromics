@@ -40,6 +40,7 @@ import {
   getContigConsensus,
   getContigCoverage,
   getControlContaminationAlerts,
+  getControlType,
   getDiJunctions,
   getEvalBreadth,
   getEvalDepth,
@@ -103,8 +104,11 @@ function StatusBadge({
   thresholds,
   isControl = false,
   controlStatus = null,
+  controlType = null,
   align = 'center',
 }) {
+  const isPosControl = isControl && controlType === 'positive_control';
+  const isNegControl = isControl && !isPosControl;
   const [isOpen, setIsOpen] = useState(false);
   const tooltipId = useId();
   const pillStyle = getQcBadgeClasses(status);
@@ -148,10 +152,10 @@ function StatusBadge({
             <div className="font-semibold text-[#111827] mb-2 text-xs flex items-center justify-between gap-2 border-b border-[#E2E6EA] pb-1.5">
               <span className="flex items-center gap-1.5">
                 <IconComp className={`w-3.5 h-3.5 ${iconColor}`} />
-                {isControl ? `${status} (${controlStatus || 'NTC'})` : status}
+                {isPosControl ? `${status} (POS CTRL)` : isNegControl ? `${status} (${controlStatus || 'NTC'})` : status}
               </span>
               <span className="text-[10px] font-mono text-[#6B7280] shrink-0">
-                {isControl ? 'negative_control' : basis || 'whole_contig'}
+                {isPosControl ? 'positive_control' : isNegControl ? 'negative_control' : basis || 'whole_contig'}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2 pb-2 mb-2 border-b border-[#E2E6EA] text-[11px]">
@@ -183,7 +187,9 @@ function StatusBadge({
               </ul>
             )}
             <p className="text-[10px] text-[#6B7280] pt-1.5 border-t border-[#E2E6EA] font-mono leading-snug">
-              {isControl
+              {isPosControl
+                ? `Positive Control: evaluated against clinical QC thresholds (PASS: ≥${thresholds.pass_depth}x, ≥${thresholds.pass_breadth}%, ≤${thresholds.pass_max_n}% N; excluded from clinical PASS FASTA & tree)`
+                : isNegControl
                 ? 'Negative Control: evaluated against contamination ceilings (excluded from consensus PASS FASTA & tree)'
                 : `PASS: ≥${thresholds.pass_depth}x, ≥${thresholds.pass_breadth}%, ≤${thresholds.pass_max_n}% N`}
             </p>
@@ -196,6 +202,7 @@ function StatusBadge({
 
 export default function App() {
   const [reportData, setReportData] = useState(null);
+  const [demoLoadFailed, setDemoLoadFailed] = useState(false);
   const [selectedSampleId, setSelectedSampleId] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
   const [isDragging, setIsDragging] = useState(false);
@@ -203,6 +210,7 @@ export default function App() {
   const [sortField, setSortField] = useState('sample_id');
   const [sortAsc, setSortAsc] = useState(true);
   const [selectedRefName, setSelectedRefName] = useState('');
+  const fallbackUploadId = useId();
 
   useEffect(() => {
     fetch('/mock_run_report.json')
@@ -211,6 +219,7 @@ export default function App() {
         return res.json();
       })
       .then((data) => {
+        validateUploadJSON(data);
         setReportData(data);
         if (data.samples && data.samples.length > 0) {
           setSelectedSampleId(data.samples[0].sample_id);
@@ -222,6 +231,7 @@ export default function App() {
       })
       .catch((err) => {
         console.warn('Could not load demo report automatically:', err);
+        setDemoLoadFailed(true);
       });
   }, []);
 
@@ -281,11 +291,52 @@ export default function App() {
 
   if (!reportData) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen p-6 bg-[#F8F9FA]">
+      <div
+        className={`flex flex-col items-center justify-center min-h-screen p-6 bg-[#F8F9FA] transition-colors ${
+          isDragging ? 'bg-[#EAF3F5]' : ''
+        }`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
         <div className="w-full max-w-md p-8 glass-panel flex flex-col items-center gap-3 text-center">
           <ViromicsLogoMark />
-          <h2 className="text-[18px] font-semibold text-[#111827]">Loading Viromics Suite</h2>
-          <p className="text-[13px] text-[#6B7280]">Initializing cohort coverage, variants, and phylogenetics.</p>
+          <h2 className="text-[18px] font-semibold text-[#111827]">
+            {demoLoadFailed ? 'Load Viromics Run Report' : 'Loading Viromics Suite'}
+          </h2>
+          <p className="text-[13px] text-[#6B7280]">
+            {demoLoadFailed
+              ? 'Demo report could not be loaded automatically. Upload or drag & drop a viromics_run_report.json file to begin.'
+              : 'Initializing cohort coverage, variants, and phylogenetics — or upload your own report below.'}
+          </p>
+          <div className="pt-2 w-full flex flex-col items-center gap-2">
+            <label
+              htmlFor={fallbackUploadId}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#0F5C6E] hover:bg-[#0B4654] text-white text-xs font-semibold rounded-[4px] cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#0F5C6E] focus-within:ring-offset-2"
+            >
+              <UploadCloud className="w-4 h-4" />
+              Upload Run Report (.json)
+            </label>
+            <input
+              id={fallbackUploadId}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleFileUpload}
+              className="sr-only"
+            />
+            <span className="text-[11px] text-[#6B7280]">
+              Or drag &amp; drop a <code className="font-mono">.json</code> report anywhere on this page
+            </span>
+          </div>
+          {uploadError && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className="w-full mt-2 px-3 py-2 bg-[#FCEEEB] border border-[#EBBDB8] text-[#A62C22] rounded-[4px] text-xs text-left"
+            >
+              {uploadError}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -363,6 +414,8 @@ export default function App() {
   const warnSamplesCount = reportData.samples.filter((s) => getSampleStatus(s, reportData).status === 'WARN').length;
   const failSamplesCount = reportData.samples.filter((s) => getSampleStatus(s, reportData).status === 'FAIL').length;
   const controlSamplesCount = reportData.samples.filter((s) => isControlSample(s)).length;
+  const negControlCount = reportData.samples.filter((s) => getControlType(s) === 'negative_control').length;
+  const posControlCount = reportData.samples.filter((s) => getControlType(s) === 'positive_control').length;
   const controlAlerts = getControlContaminationAlerts(reportData);
   const passPct = reportData.samples.length > 0 ? Math.round((passingSamplesCount / reportData.samples.length) * 100) : 0;
 
@@ -489,15 +542,18 @@ export default function App() {
                           {controlAlerts.length === 1 ? 'control' : 'controls'} exceeded ceiling)
                         </div>
                         <div className="mt-1 space-y-0.5 font-mono text-[11px] text-[#4B5563] tabular-nums">
-                          {controlAlerts.map((al, i) => (
-                            <div key={`calert-${i}`}>
-                              <strong className="text-[#111827]">{al.sample_id}</strong>
-                              {al.primary_reference ? ` (${al.primary_reference})` : ''}:{' '}
-                              {(al.mapped_reads ?? 0).toLocaleString()} mapped reads,{' '}
-                              {Number(al.callable_breadth_min_cov ?? 0).toFixed(2)}% breadth,{' '}
-                              {formatDepth(al.callable_mean_depth ?? 0)} — {(al.reasons || []).join('; ')}
-                            </div>
-                          ))}
+                          {controlAlerts.map((al, i) => {
+                            const alertRef = al.triggering_reference || al.primary_reference;
+                            return (
+                              <div key={`calert-${i}`}>
+                                <strong className="text-[#111827]">{al.sample_id}</strong>
+                                {alertRef ? ` (${alertRef})` : ''}:{' '}
+                                {(al.mapped_reads ?? 0).toLocaleString()} mapped reads,{' '}
+                                {Number(al.callable_breadth_min_cov ?? 0).toFixed(2)}% breadth,{' '}
+                                {formatDepth(al.callable_mean_depth ?? 0)} — {(al.reasons || []).join('; ')}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
@@ -513,7 +569,13 @@ export default function App() {
                       </div>
                       <span className="text-[12px] text-[#6B7280] mt-1">
                         {controlSamplesCount > 0
-                          ? `${reportData.samples.length - controlSamplesCount} clinical · ${controlSamplesCount} negative control${controlSamplesCount === 1 ? '' : 's'}`
+                          ? [
+                              `${reportData.samples.length - controlSamplesCount} clinical`,
+                              negControlCount > 0 ? `${negControlCount} NTC` : null,
+                              posControlCount > 0 ? `${posControlCount} pos ctrl` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
                           : 'Sequencing cohort size'}
                       </span>
                     </div>
@@ -701,8 +763,10 @@ export default function App() {
                               const wholeBreadth = getWholeBreadth(sample, refName);
                               const evalNRate = getEvalNRate(sample, refName);
                               const sampleIsControl = isControlSample(sample);
-                              const isCleanControl = sampleIsControl && sample.control_status === 'CLEAN';
-                              const isContamControl = sampleIsControl && sample.control_status === 'CONTAMINATION_ALERT';
+                              const sampleControlType = getControlType(sample);
+                              const isPosControl = sampleControlType === 'positive_control';
+                              const isCleanControl = sampleControlType === 'negative_control' && sample.control_status === 'CLEAN';
+                              const isContamControl = sampleControlType === 'negative_control' && sample.control_status === 'CONTAMINATION_ALERT';
                               const primaryVarsCount = (sample.variants || []).filter(
                                 (v) => !refName || !v.reference || v.reference === refName
                               ).length;
@@ -725,10 +789,12 @@ export default function App() {
                                           className={`shrink-0 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-[3px] border ${
                                             isContamControl
                                               ? 'bg-[#FCEEEB] text-[#A62C22] border-[#EBBDB8]'
+                                              : isPosControl
+                                              ? 'bg-[#EAF3F5] text-[#0B4654] border-[#B9D6DD]'
                                               : 'bg-[#F1F3F5] text-[#4B5563] border-[#CBD2D9]'
                                           }`}
                                         >
-                                          {isContamControl ? 'NTC · CONTAM' : 'NTC'}
+                                          {isPosControl ? 'POS CTRL' : isContamControl ? 'NTC · CONTAM' : 'NTC'}
                                         </span>
                                       )}
                                     </div>
@@ -831,6 +897,7 @@ export default function App() {
                                       thresholds={qcThresholds}
                                       isControl={sampleIsControl}
                                       controlStatus={sample.control_status}
+                                      controlType={sampleControlType}
                                       align={
                                         sortedSamples.length <= 2
                                           ? 'top'
@@ -997,7 +1064,7 @@ export default function App() {
                         </div>
                       )}
 
-                      {isControlSample(activeSample) && activeSample.control_status === 'CONTAMINATION_ALERT' && (
+                      {getControlType(activeSample) === 'negative_control' && activeSample.control_status === 'CONTAMINATION_ALERT' && (
                         <div className="bg-[#FCEEEB] border border-[#EBBDB8] rounded-[6px] px-4 py-3 flex items-start gap-2.5 text-xs">
                           <XCircle className="w-4 h-4 text-[#A62C22] shrink-0 mt-0.5" />
                           <div>
@@ -1131,7 +1198,9 @@ export default function App() {
                                   overallStatus.status
                                 )}`}
                               >
-                                {isControlSample(activeSample)
+                                {getControlType(activeSample) === 'positive_control'
+                                  ? `Positive Control: ${overallStatus.status}`
+                                  : getControlType(activeSample) === 'negative_control'
                                   ? `Negative Control: ${activeSample.control_status || overallStatus.status}`
                                   : `QC Verdict: ${overallStatus.status}`}
                               </span>

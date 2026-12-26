@@ -66,7 +66,7 @@ def helpMessage() {
       --ntc_max_breadth     Negative control max callable breadth % before CONTAMINATION_ALERT (default: 5.0)
       --ntc_max_depth       Negative control max callable mean depth before CONTAMINATION_ALERT (default: 5.0)
       --ntc_max_mapped_reads Negative control max MAPQ-filtered mapped reads before CONTAMINATION_ALERT (default: 500)
-      --container_image     Container image tag or Singularity .sif path (default: 'ghcr.io/jsede/viromics:2.1.0')
+      --container_image     Container image tag or Singularity .sif path (default: 'ghcr.io/jsede/viromics:2.1.1')
       --max_cpus            Maximum CPUs permitted per process (default: 16)
       --max_memory          Maximum memory permitted per process (default: '32.GB')
       --max_time            Maximum wall-clock time permitted per process (default: '24.h')
@@ -282,6 +282,9 @@ workflow {
     def ntc_max_depth = (params.ntc_max_depth != null) ? (params.ntc_max_depth as double) : 5.0d
     def ntc_max_mapped_reads = (params.ntc_max_mapped_reads != null) ? (params.ntc_max_mapped_reads as int) : 500
 
+    if (min_consensus_depth < min_coverage) {
+        error "Invalid depth thresholds: --min_consensus_depth (${min_consensus_depth}) must be >= --min_coverage (${min_coverage}) to prevent unmasked reference bias at sites filtered out of variant calling."
+    }
     if (min_iupac_freq < 0 || min_iupac_freq >= max_iupac_freq || max_iupac_freq > 1) {
         error "Invalid IUPAC frequency bounds: require 0 <= min_iupac_freq (${min_iupac_freq}) < max_iupac_freq (${max_iupac_freq}) <= 1."
     }
@@ -444,8 +447,8 @@ workflow {
         min_large_indel_reads
     )
     
-    // Join BAMs, consensus-filtered VCFs, and split-allele ambiguity masks on sample_id
-    consensus_input_ch = PRIMER_TRIM.out.trimmed_bam
+    // Join pileup BAMs (exact read set inspected by bcftools mpileup), consensus VCFs, and split-allele ambiguity masks
+    consensus_input_ch = VARIANT_CALL.out.pileup_bam
         .join(VARIANT_CALL.out.consensus_vcf)
         .join(VARIANT_CALL.out.ambiguity_mask)
     
@@ -464,7 +467,7 @@ workflow {
 
     // Deterministic run provenance (no wall-clock timestamps so -resume caches AGGREGATE_METRICS)
     def run_config_map = [
-        pipeline_version: (workflow.manifest.version ?: '2.1.0').toString(),
+        pipeline_version: (workflow.manifest.version ?: '2.1.1').toString(),
         run_id: run_id,
         platform: params.platform,
         min_coverage: min_coverage,
@@ -524,6 +527,7 @@ workflow {
     trimmed_bams = PRIMER_TRIM.out.trimmed_bam.flatMap { tuple -> [tuple[1], tuple[2]] }.toSortedList { a, b -> a.name <=> b.name }
     sample_vcfs = VARIANT_CALL.out.vcf.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
     sample_consensuses = CONSENSUS_GEN.out.consensus.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
+    sample_low_cov_masks = CONSENSUS_GEN.out.low_coverage_mask.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
     sample_large_indels = VARIANT_CALL.out.large_indels_json.map { tuple -> tuple[1] }.toSortedList { a, b -> a.name <=> b.name }
     
     AGGREGATE_METRICS(
@@ -532,6 +536,7 @@ workflow {
         trimmed_bams,
         sample_vcfs,
         sample_consensuses,
+        sample_low_cov_masks,
         sample_large_indels,
         ref_ch,
         gff_ch,

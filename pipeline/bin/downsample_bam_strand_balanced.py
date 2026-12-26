@@ -29,7 +29,7 @@ def parse_args():
 
 def max_depth_per_contig(bam_path, map_qual, base_qual, contig=None):
     cmd = [
-        "samtools", "depth", "-J",
+        "samtools", "depth", "-J", "-s",
         "-Q", str(map_qual),
         "-q", str(base_qual),
         "-G", "0xF04",

@@ -14,6 +14,7 @@ import {
   getBestReference,
   getConsensusLargeIndels,
   getControlContaminationAlerts,
+  getControlType,
   getDiJunctions,
   getMappedReads,
   getOrphanClipWarnings,
@@ -464,5 +465,48 @@ describe('reportSchema v2 validation & v1 fallback', () => {
     expect(isControlSample(v21Report.samples[1])).toBe(true);
     expect(getControlContaminationAlerts(v21Report)).toEqual([]);
     expect(getAmbiguousNCount(v21Report.samples[0], 'MW321525.1')).toBe(25);
+  });
+
+  it('handles POS 1 right-anchored indels, complex delins, and 3-way control types (Astra C7 & B5)', () => {
+    // POS 1 right-anchored insertion: A -> TTTTTTTTA must strip trailing right anchor 'A'
+    const pos1Ins = formatVariantAllele({ position: 1, ref: 'A', alt: 'TTTTTTTTA' });
+    expect(pos1Ins.isLarge).toBe(true);
+    expect(pos1Ins.kind).toBe('ins');
+    expect(pos1Ins.length).toBe(8);
+    expect(pos1Ins.sequence).toBe('TTTTTTTT');
+    expect(pos1Ins.label).toBe('0_1ins (+8 bp)');
+
+    // POS 1 right-anchored deletion: TTTTTTTTA -> A
+    const pos1Del = formatVariantAllele({ position: 1, ref: 'TTTTTTTTA', alt: 'A' });
+    expect(pos1Del.isLarge).toBe(true);
+    expect(pos1Del.kind).toBe('del');
+    expect(pos1Del.length).toBe(8);
+    expect(pos1Del.sequence).toBe('TTTTTTTT');
+    expect(pos1Del.delStart).toBe(1);
+    expect(pos1Del.delEnd).toBe(8);
+
+    // Complex delins (ref ACGTACGTACGTAC, alt AGG) must NOT be mislabeled as a pure deletion
+    const complexDelins = formatVariantAllele({ position: 100, ref: 'ACGTACGTACGTAC', alt: 'AGG' });
+    expect(complexDelins.isLarge).toBe(true);
+    expect(complexDelins.kind).toBe('delins');
+    expect(complexDelins.label).toBe('100_113delins (14→3 bp)');
+    expect(complexDelins.refSequence).toBe('CGTACGTACGTAC');
+    expect(complexDelins.altSequence).toBe('GG');
+
+    // 3-way control type helper & contamination alert exclusion for positive controls
+    expect(getControlType({ is_control: false })).toBeNull();
+    expect(getControlType({ is_control: true })).toBe('negative_control');
+    expect(getControlType({ is_control: true, control_type: 'negative_control' })).toBe('negative_control');
+    expect(getControlType({ is_control: true, control_type: 'positive_control' })).toBe('positive_control');
+
+    const fallbackAlerts = getControlContaminationAlerts({
+      samples: [
+        { sample_id: 'POS_1', is_control: true, control_type: 'positive_control', control_status: 'CONTAMINATION_ALERT', qc_reasons: [] },
+        { sample_id: 'NTC_1', is_control: true, control_type: 'negative_control', control_status: 'CONTAMINATION_ALERT', primary_reference: 'RefB', qc_reasons: ['ntc_depth_above_ceiling'], coverage: { RefB: { mapped_reads: 200, callable_mean_depth: 12, callable_breadth_min_cov: 3 } } },
+      ],
+    });
+    expect(fallbackAlerts).toHaveLength(1);
+    expect(fallbackAlerts[0].sample_id).toBe('NTC_1');
+    expect(fallbackAlerts[0].triggering_reference).toBe('RefB');
   });
 });

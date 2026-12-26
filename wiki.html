@@ -986,7 +986,7 @@
         </div>
 
         <h3>1. Pipeline Environment &amp; Container Setup (Conda / Micromamba / Docker / Singularity)</h3>
-        <p>No manual environment build is required for standard runs: <code>-profile docker</code> and <code>-profile singularity</code> pull the prebuilt image <code>ghcr.io/jsede/viromics:2.1.0</code> automatically from GitHub Container Registry (GHCR), while <code>-profile conda</code> and <code>-profile micromamba</code> provision pinned tools from <code>pipeline/environment.yml</code>. Pass <code>--container_image</code> to point to a custom registry image, local Docker tag, or Singularity <code>.sif</code> file:</p>
+        <p>No manual environment build is required for standard runs: <code>-profile docker</code> and <code>-profile singularity</code> pull the prebuilt image <code>ghcr.io/jsede/viromics:2.1.1</code> automatically from GitHub Container Registry (GHCR), while <code>-profile conda</code> and <code>-profile micromamba</code> provision pinned tools from <code>pipeline/environment.yml</code>. Pass <code>--container_image</code> to point to a custom registry image, local Docker tag, or Singularity <code>.sif</code> file:</p>
 
         <div class="code-container">
           <div class="code-header">
@@ -994,14 +994,14 @@
             <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <pre><code># Default: Zero manual setup needed — just pass one of:
-#   -profile docker        (pulls ghcr.io/jsede/viromics:2.1.0 automatically)
-#   -profile singularity   (pulls ghcr.io/jsede/viromics:2.1.0 automatically)
+#   -profile docker        (pulls ghcr.io/jsede/viromics:2.1.1 automatically)
+#   -profile singularity   (pulls ghcr.io/jsede/viromics:2.1.1 automatically)
 #   -profile conda         (provisions pipeline/environment.yml)
 #   -profile micromamba    (provisions pipeline/environment.yml via micromamba)
 
 # Optional (local development): Build the container image locally from Dockerfile
-docker build -t viromics:2.1.0 .
-# Then run with: -profile docker --container_image viromics:2.1.0</code></pre>
+docker build -t viromics:2.1.1 .
+# Then run with: -profile docker --container_image viromics:2.1.1</code></pre>
         </div>
 
         <h3>2. Web Dashboard (Hosted or Local Build)</h3>
@@ -1173,7 +1173,7 @@ npm run dev
                 <td><code>--min_consensus_depth</code></td>
                 <td>Integer</td>
                 <td><code>min_coverage</code></td>
-                <td>HQ depth threshold below which consensus FASTA positions are masked with <code>N</code>.</td>
+                <td>HQ depth threshold below which consensus FASTA positions are masked with <code>N</code> (must be <code>&ge; --min_coverage</code>).</td>
               </tr>
               <tr>
                 <td><code>--min_consensus_freq</code></td>
@@ -1257,7 +1257,7 @@ npm run dev
                 <td><code>--min_large_indel_len</code> / <code>--max_large_indel_len</code></td>
                 <td>Int / Int</td>
                 <td><code>35</code> / <code>500</code></td>
-                <td>Deletion span (bp) eligible for consensus promotion and upper consensus length ceiling for both deletions and insertions (blocks dominant 1–6 kb cell-culture DI particles).</td>
+                <td>Deletion span (bp) eligible for consensus promotion and upper consensus length ceiling for both deletions and insertions (blocks dominant 1–6 kb cell-culture DI particles; ceiling remains active even when <code>--enable_large_indel_calling false</code>).</td>
               </tr>
               <tr>
                 <td><code>--min_large_ins_len</code></td>
@@ -1293,7 +1293,7 @@ npm run dev
                 <td><code>--ntc_max_breadth</code> / <code>--ntc_max_depth</code> / <code>--ntc_max_mapped_reads</code></td>
                 <td>Float / Float / Int</td>
                 <td><code>5.0</code> / <code>5.0</code> / <code>500</code></td>
-                <td>Contamination ceilings for negative controls (<code>NTC*</code>/<code>BLANK*</code>/<code>NEG*</code> or <code>metadata.csv</code> <code>type=control</code>). Clean controls receive <code>PASS</code> (<code>CLEAN</code>); controls exceeding any ceiling fail with <code>CONTAMINATION_ALERT</code>.</td>
+                <td>Contamination ceilings applied exclusively to negative controls (<code>NTC*</code>/<code>BLANK*</code>/<code>NEG*</code> or explicit negative/generic <code>type=control</code> metadata). Clean negative controls receive <code>PASS</code> (<code>CLEAN</code>); those exceeding any ceiling fail with <code>CONTAMINATION_ALERT</code>. Positive controls use clinical QC tiers instead.</td>
               </tr>
               <tr>
                 <td><code>--save_trimmed_fastq</code> / <code>--save_raw_bam</code></td>
@@ -1304,7 +1304,7 @@ npm run dev
               <tr>
                 <td><code>--container_image</code></td>
                 <td>String</td>
-                <td><code>'ghcr.io/jsede/viromics:2.1.0'</code></td>
+                <td><code>'ghcr.io/jsede/viromics:2.1.1'</code></td>
                 <td>Docker image tag or Singularity <code>.sif</code> path used with <code>-profile docker</code> or <code>-profile singularity</code>.</td>
               </tr>
               <tr>
@@ -1506,7 +1506,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
           <div class="card">
             <div class="card-title">5. CONSENSUS_GEN</div>
             <p><strong>Tools:</strong> Samtools depth + BCFtools consensus<br>
-            Uses <code>samtools depth -aa -J -Q -q -G 0xF04</code> synced exactly with variant calling. Masks sites below <code>min_consensus_depth</code> with <code>N</code>, applies only major alleles (<code>AF &ge; min_consensus_freq</code>) in haploid mode, or biallelic SNP IUPAC codes via <code>-H I</code>.</p>
+            Uses <code>samtools depth -aa -J -s -Q -q -G 0xF04</code> on the exact <code>pileup.bam</code> read set inspected by <code>bcftools mpileup</code> (counting overlapping paired-end mates once and failing loudly under <code>set -euo pipefail</code>). Masks sites below <code>min_consensus_depth</code> with <code>N</code>, passes the exact post-deletion <code>low_coverage_mask.bed</code> to <code>AGGREGATE_METRICS</code> to lock QC/amplicon/distance callability to the consensus mask, and applies only resolved winning major alleles (<code>AF &ge; min_consensus_freq</code>) in haploid mode or biallelic SNP IUPAC codes via <code>-H I</code>.</p>
           </div>
           <div class="card">
             <div class="card-title">6. AGGREGATE_METRICS</div>
@@ -1561,19 +1561,19 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
         </div>
 
         <h3>Haploid Genome Biology, Subclonal Decoupling &amp; Split-Allele Ambiguity Masking</h3>
-        <p>Viral genomes (e.g. coronaviruses, flaviviruses, paramyxoviruses) exist as haploid populations. To capture true intra-host subclonal variants (e.g. Illumina <code>AF &ge; 0.20</code>) without distorting consensus sequences, Viromics runs <code>bcftools mpileup -A --ns UNMAP,SECONDARY,QCFAIL,DUP,SUPPLEMENTARY</code> (including anomalous/non-<code>0x2</code> pairs so <code>mpileup</code> inspects the exact same read set as <code>samtools depth -G 0xF04</code>), calls diploid likelihoods followed by <code>bcftools norm -m -any</code>, and strictly decouples the reported VCF from the consensus VCF: haploid consensus applies only major alleles (<code>AF &ge; --min_consensus_freq</code>, default <code>0.50</code>), while <code>--use_iupac</code> restricts IUPAC ambiguity codes to mixed biallelic SNPs within <code>[--min_iupac_freq, --max_iupac_freq)</code> and keeps indels major-allele only. Whenever a high-depth position has <code>REF_freq &lt; min_consensus_freq</code> and no single <code>ALT</code> reaches consensus (or competing deletions leave WT &lt; <code>min_consensus_freq</code>), <code>prepare_consensus_vcf.py</code> writes it to a separate <code>ambiguity_mask.bed</code> merged only at <code>bcftools consensus -m</code>—preventing silent reference bias while keeping high-depth ambiguous sites separate from low-coverage dropouts (tracked in <code>ambiguous_n_count</code> and excluded from pairwise SNP distance comparisons).</p>
+        <p>Viral genomes (e.g. coronaviruses, flaviviruses, paramyxoviruses) exist as haploid populations. To capture true intra-host subclonal variants (e.g. Illumina <code>AF &ge; 0.20</code>) without distorting consensus sequences, Viromics runs <code>bcftools mpileup -A --ns UNMAP,SECONDARY,QCFAIL,DUP,SUPPLEMENTARY</code> (including anomalous/non-<code>0x2</code> pairs, paired with <code>samtools depth -aa -J -s -G 0xF04</code> on the same <code>pileup.bam</code> and validated <code>--min_consensus_depth &ge; --min_coverage</code> so overlapping mates and downsampled contigs never create unmasked reference bias), calls diploid likelihoods followed by <code>bcftools norm -m -any</code>, and strictly decouples the reported VCF from the consensus VCF. All same-coordinate conflicts, equal-support ties, and overlapping deletion conflicts are resolved <strong>order-independently</strong> before tagging <code>CONSENSUS</code> on the reported VCF or suppressing interior variants, and a final reconciliation pass strips any variant overlapping finalized <code>ambiguity_mask.bed</code> intervals from consensus (downgrading reported VCF entries cleanly to <code>SUBCLONAL;AMBIGUOUS_MASKED</code>): haploid consensus applies only strict winning major alleles (<code>AF &ge; --min_consensus_freq</code>, default <code>0.50</code>; exact equal-support <code>(VAF, QUAL)</code> ties promote neither allele and mask to <code>N</code>), while <code>--use_iupac</code> emits IUPAC codes for mixed biallelic SNPs within <code>[--min_iupac_freq, --max_iupac_freq)</code> (flagged <code>IUPAC_MIXED</code> and excluded from unambiguous SNP distance comparisons) and keeps indels major-allele only. <code>prepare_consensus_vcf.py</code> also inspects the pre-filter normalized BCF (<code>--raw-vcf</code>) solely for <code>ambiguity_mask.bed</code> so high-depth split-allele sites below the reporting threshold (e.g. ONT <code>--min_freq 0.50</code> with 20% REF / 45% ALT1 / 35% ALT2) and DP-filtered majority-ALT sites are masked as <code>N</code> without altering the public reported VCF (high-depth ambiguous sites stay separate from low-coverage dropouts, are tracked in <code>ambiguous_n_count</code>, and are excluded from pairwise SNP distances; observed sequencing depth in <code>parse_metrics.py</code> still reflects <code>trimmed.bam</code> while callability, internal <code>N</code> counts, amplicon breadth, and pairwise <code>compared_sites</code> are locked to the exact effective consensus <code>low_coverage_mask.bed</code> + <code>ambiguity_mask.bed</code>).</p>
 
-        <h3>Symmetrical Negative Control (NTC) QC &amp; Clean Consensus FASTAs</h3>
-        <p>Samples identified as negative controls (via <code>NTC*</code>/<code>BLANK*</code>/<code>NEG*</code>/<code>SynthNTC</code> naming or <code>type=control</code> / <code>host=control</code> in <code>metadata.csv</code>) are evaluated against explicit contamination ceilings (<code>--ntc_max_breadth 5.0</code>, <code>--ntc_max_depth 5.0</code>, <code>--ntc_max_mapped_reads 500</code>): clean controls receive <code>PASS</code> (<code>control_status: "CLEAN"</code>), while contaminated controls trigger <code>FAIL</code> with <code>CONTAMINATION_ALERT</code> (surfaced as a top-level alert banner in the dashboard). Controls are always excluded from <code>viromics_consensus_pass.fasta</code> and phylogenetic tree reconstruction. For every sample, <code>clean_consensus_fasta.py</code> omits 0-coverage / 100%-<code>N</code> ghost contigs (emitting a 0-byte FASTA on completely empty samples for Nextflow channel safety), strips leading/trailing terminal <code>N</code>s when <code>--trim_terminal_ns true</code> (default), and emits clean headers (<code>&gt;sample_id reference=ref_id</code> on single-reference runs, <code>&gt;sample_id_ref_id</code> on multi-reference panels).</p>
+        <h3>3-Way Control QC (Negative / Positive / Clinical) &amp; Collision-Proof Consensus FASTAs</h3>
+        <p>Samples are classified into three roles with strict explicit metadata semantics (<code>control_type</code>: <code>positive_control</code>, <code>negative_control</code>, or <code>null</code> for clinical samples): dedicated <code>control_type</code> / <code>control</code> columns and explicit control tokens in general columns (<code>positive_control</code>, <code>pos_ctrl</code>, <code>negative_control</code>, <code>ntc</code>, <code>blank</code>, <code>control</code>, etc. — never bare diagnostic substrings like <code>PCR positive</code>, <code>RSV-positive</code>, or <code>antigen negative</code>) take precedence before documented sample-ID prefixes (<code>POS*</code>/<code>PosCtrl*</code> vs. <code>NTC*</code>/<code>BLANK*</code>/<code>NEG*</code>/<code>WATER*</code>/<code>SynthNTC</code>), with explicit positive controls overriding generic <code>type=control</code>. Only <strong>negative controls</strong> are evaluated against contamination ceilings (<code>--ntc_max_breadth 5.0</code>, <code>--ntc_max_depth 5.0</code>, <code>--ntc_max_mapped_reads 500</code>): clean NTCs receive <code>PASS</code> (<code>control_status: "CLEAN"</code>), while contaminated NTCs fail with <code>CONTAMINATION_ALERT</code> identifying the triggering reference(s). <strong>Positive controls</strong> are evaluated against clinical QC tiers (<code>PASS</code>/<code>WARN</code>/<code>FAIL</code>) and never trigger NTC alerts. Both negative and positive controls (<code>is_control: true</code>) are excluded from clinical <code>viromics_consensus_pass.fasta</code> and phylogenetic trees while non-empty assemblies remain in <code>viromics_consensus_all.fasta</code>. For every sample, <code>clean_consensus_fasta.py</code> omits 0-coverage / 100%-<code>N</code> ghost contigs (emitting a 0-byte FASTA on completely empty samples for Nextflow channel safety), strips leading/trailing terminal <code>N</code>s when <code>--trim_terminal_ns true</code> (default), and emits unambiguous headers (<code>&gt;sample_id reference=ref_id</code> on single-reference runs, <code>&gt;sample_id_ref_id reference=ref_id</code> on multi-reference panels; cohort multi-FASTAs deterministically disambiguate any colliding sample/reference tokens or sanitized filenames).</p>
 
         <h3>Deletion Protection &amp; Large Indel / DI-RNA Guardrails</h3>
         <p>
-          Standard depth calculations can mistake true biological deletions (e.g. spike 69-70del or 154-bp alphavirus 3' UTR deletions) for sequencing failures. Viromics runs <code>samtools depth -aa -J -Q -q -G 0xF04</code> synced to the exact MAPQ and BaseQ filters of <code>VARIANT_CALL</code>, and supplements CIGAR calling with <code>detect_large_indels.py</code> (<code>--enable_large_indel_calling true</code>):
+          Standard depth calculations can mistake true biological deletions (e.g. spike 69-70del or 154-bp alphavirus 3' UTR deletions) for sequencing failures. Viromics runs <code>samtools depth -aa -J -s -Q -q -G 0xF04</code> synced to the exact MAPQ, BaseQ, overlap, and flag filters of <code>VARIANT_CALL</code>, and supplements CIGAR calling with <code>detect_large_indels.py</code> (<code>--enable_large_indel_calling true</code>):
         </p>
         <ul>
-          <li><strong>Competitive Mini-Haplotype Re-Scoring (Deletions &amp; Insertions):</strong> Soft-clip and <code>SA:Z:</code> split-read deletion junctions (<code>35–500 bp</code> by default) require bidirectional clip support, both strands (<code>ADF &gt; 0</code> and <code>ADR &gt; 0</code>), verified interior non-deletion depth depletion (rejecting intragenic transpositions whose intervening bases remain intact), and separate alignment against <code>REF</code> and each candidate <code>DEL<sub>i</sub></code> mini-haplotype (<code>&Delta;AS &ge; 5</code>, extending &ge; 10 bp past microhomology flanks). Candidate insertions (<code>--min_large_ins_len 15</code> up to <code>--max_large_indel_len 500</code> bp) discovered in the pre-filtered <code>bcftools</code> output—including soft-clip/read-position-biased insertions (<code>IDV &ge; min_coverage</code>, <code>IMF &ge; 0.05</code>, and <code>SCBZ &le; -3</code> or <code>RPBZ &le; -3</code>)—are competitively re-scored against local <code>REF</code> vs. <code>INS<sub>i</sub></code> mini-haplotypes using all overlapping primary &amp; soft-clipped reads with exact left/right junction normalization (<code>(ins_left + ins_right) / 2</code>) and simultaneous multi-allele competition for stacked insertions (<code>CALLER=ins_haplotype_rescore</code>).</li>
-          <li><strong>Cell-Culture DI-Particle Ceiling:</strong> Deletions exceeding <code>--max_large_indel_len</code> (default <code>500 bp</code>, up to <code>--max_di_junction_len 8000 bp</code>) are blocked from consensus FASTA across both Illumina and ONT and logged as informational <code>FILTER=DI_JUNCTION</code> records.</li>
-          <li><strong>Stacked / Competing Deletions &amp; Repeat Bleed:</strong> Distinct overlapping breakpoints are never merged; if competing alleles sum to &ge; <code>--min_large_indel_consensus_freq</code> (<code>0.60</code>) with no single strict majority, neither enters consensus and an <code>AMBIGUOUS_OVERLAPPING_DEL</code> warning is emitted. For promoted consensus large deletions, spurious interior repeat-bleed SNPs are stripped from <code>consensus.vcf</code>, deleted coordinates are subtracted from <code>low_coverage_mask.bed</code> and excluded from internal N-dropout / breadth penalties, and informational warnings are logged for high-frequency tandem duplications or &ge; 30% orphan soft-clip pileups.</li>
+          <li><strong>Competitive Mini-Haplotype Re-Scoring (Deletions &amp; Insertions):</strong> Soft-clip and <code>SA:Z:</code> split-read deletion junctions (<code>35–500 bp</code> by default) require bidirectional clip support, both strands (<code>SV_ADF &gt; 0</code> and <code>SV_ADR &gt; 0</code>), verified interior non-deletion depth depletion (rejecting intragenic transpositions whose intervening bases remain intact), and separate alignment against <code>REF</code> and each candidate <code>DEL<sub>i</sub></code> mini-haplotype (<code>&Delta;AS &ge; 5</code>, extending &ge; 10 bp past microhomology flanks). Candidate insertions (<code>--min_large_ins_len 15</code> up to <code>--max_large_indel_len 500</code> bp) discovered in the pre-filtered <code>bcftools</code> output—including soft-clip/read-position-biased insertions (<code>IDV &ge; min_coverage</code>, <code>IMF &ge; 0.05</code>, and <code>SCBZ &le; -3</code> or <code>RPBZ &le; -3</code>)—are competitively re-scored against local <code>REF</code> vs. <code>INS</code> mini-haplotypes using all overlapping primary &amp; soft-clipped reads with exact left/right junction normalization (<code>(ins_left + ins_right) / 2</code>) and simultaneous multi-allele competition for stacked insertions (<code>CALLER=ins_haplotype_rescore</code>).</li>
+          <li><strong>Cell-Culture DI-Particle Ceiling:</strong> Deletions and insertions exceeding <code>--max_large_indel_len</code> (default <code>500 bp</code>; deletions up to <code>--max_di_junction_len 8000 bp</code> logged as informational <code>FILTER=DI_JUNCTION</code>) are blocked from consensus FASTA across both Illumina and ONT—even when optional soft-clip discovery is disabled (<code>--enable_large_indel_calling false</code>).</li>
+          <li><strong>Stacked / Competing Deletions &amp; Post-Resolution Repeat Bleed:</strong> Distinct overlapping breakpoints are never merged; unresolved equal-support overlapping conflicts or split-majority clusters (<code>AMBIGUOUS_OVERLAPPING_DEL</code>) are kept visible in the reported VCF, excluded from consensus, and masked to <code>N</code> via <code>ambiguity_mask.bed</code>. Only final surviving consensus deletions suppress interior repeat-bleed variants (<code>FILTER=INTERIOR_TO_CONSENSUS_DEL</code>), subtract deleted coordinates from <code>low_coverage_mask.bed</code>, and exclude deleted spans from QC/distance denominators; informational warnings are logged for candidate translocation-compatible tandem duplications or &ge; 30% orphan soft-clip pileups.</li>
         </ul>
       </section>
 
@@ -1587,7 +1587,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
         <div class="callout callout-warning">
           <div class="callout-title">Fail-Closed Safety Guarantee</div>
           <p>
-            Viromics follows a strict fail-closed policy. GFF3 <code>phase</code> offsets are subtracted from the 5' coding end with strict partial-codon bounds checks, and curated models validate both reference aliases/patterns and slippery-site sequence motifs (<code>motif_check</code>). If a GFF feature indicates a translation exception without a verified curated model, it returns:
+            Viromics follows a strict fail-closed policy. GFF3 <code>phase</code> offsets are subtracted from the 5' coding end with strict partial-codon bounds checks, non-<code>CDS</code> features (e.g. <code>gene</code>-only GFF contigs that include UTRs) return <code>{"aa_change": "AA annotation unavailable", "status": "non_cds_feature"}</code>, and curated models validate both reference aliases/patterns and slippery-site sequence motifs (<code>motif_check</code>). If a GFF feature indicates a translation exception without a verified curated model, it returns:
             <br>
             <code>{"aa_change": "AA annotation unavailable", "status": "unsupported_programmed_frameshift"}</code>
             <br>
@@ -1643,8 +1643,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
         </p>
         <ul>
           <li><strong>Coverage Gate:</strong> Only genomic positions with sequencing depth &ge; <code>min_consensus_depth</code> in <em>both</em> samples are evaluated.</li>
-          <li><strong>Major Allele Filter:</strong> Only major consensus alleles (<code>AF</code> &ge; <code>min_consensus_freq</code>, default <code>0.50</code>) are counted to prevent minor subclonal variants from biasing transmission linkages.</li>
-          <li><strong>Deletion Masking:</strong> Structural deletions and uncalled bases (<code>N</code>) are omitted from the SNP mismatch numerator and denominator.</li>
+          <li><strong>Major Allele Filter &amp; Ambiguity Exclusion:</strong> Only unambiguous consensus SNPs (<code>AF</code> &ge; <code>min_consensus_freq</code>, default <code>0.50</code>) are compared; mixed IUPAC loci (<code>IUPAC_MIXED</code>, <code>0/1</code>, <code>1/2</code>), unresolved ambiguity masks, structural deletions, and uncalled bases (<code>N</code>) are excluded from both numerator and <code>compared_sites</code>.</li>
           <li><strong>Missing-Overlap Representation:</strong> Reports emit fractional divergence (<code>distance_matrices</code>), raw integer SNP differences (<code>snp_distance_matrices</code>), and pairwise comparable base counts (<code>compared_sites_matrices</code>). Pairs with zero mutually covered bases receive <code>null</code> rather than conflating missing data with 100% divergence.</li>
         </ul>
 
@@ -1654,7 +1653,7 @@ NTC,2026-03-15,Sydney,Control,None</code></pre>
         </p>
         <ul>
           <li><strong>Coverage &amp; Overlap Safe-Guards:</strong> Samples below the interactive minimum coverage breadth threshold (default <code>80%</code>) or pairwise comparisons below the minimum comparable sites threshold (or with <code>null</code> pairwise distance) are excluded to prevent dropout artifacts from distorting branch lengths.</li>
-          <li><strong>Neighbor-Joining (Default):</strong> Applies Saitou &amp; Nei Q-criterion agglomerative clustering without assuming a strict molecular clock, followed by deterministic midpoint rooting across the longest pairwise tree path so differential viral substitution rates across lineages remain accurately scaled.</li>
+          <li><strong>Neighbor-Joining (Default):</strong> Applies Saitou &amp; Nei Q-criterion agglomerative clustering without assuming a strict molecular clock, followed by deterministic midpoint rooting across the longest pairwise tree path (falling back to a valid zero-branch star tree for 0-SNP clonal clusters) so differential viral substitution rates across lineages remain accurately scaled.</li>
           <li><strong>UPGMA (Optional Toggle):</strong> Merges clusters using cluster-size weighted arithmetic means,
             <div class="formula-block" aria-label="UPGMA cluster distance formula">
               <span><em>d</em><sub>(<em>A</em> &cup; <em>B</em>), <em>K</em></sub> =</span>

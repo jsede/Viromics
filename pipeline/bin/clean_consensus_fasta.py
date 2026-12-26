@@ -8,7 +8,8 @@ Post-processes raw `bcftools consensus` FASTA output for public-health & submiss
   3. Formats headers cleanly:
        - Single-reference runs (total_refs == 1): `>{sample_id} reference={ref_id}`
          (first FASTA token equals sample_id for metadata/Nextstrain/IQ-TREE joins).
-       - Multi-reference panels (total_refs > 1): `>{sample_id}_{ref_id}` (no colliding IDs).
+       - Multi-reference panels (total_refs > 1): `>{sample_id}_{ref_id} reference={ref_id}`
+         (explicit `reference=` token guarantees collision-proof round-tripping).
   4. Always writes the output file (0-byte file if zero contigs have called bases) to preserve
      Nextflow `output: path` cardinality and `-resume` determinism.
 """
@@ -39,7 +40,8 @@ def clean_consensus_fasta(input_path, output_path, sample_id, trim_terminal_ns=T
             if line.startswith(">"):
                 if cur_ref is not None:
                     records.append((cur_ref, "".join(chunks).upper()))
-                cur_ref = line[1:].split()[0]
+                tokens = line[1:].split()
+                cur_ref = tokens[0] if tokens else ""
                 chunks = []
             else:
                 chunks.append(line)
@@ -61,7 +63,7 @@ def clean_consensus_fasta(input_path, output_path, sample_id, trim_terminal_ns=T
         if n_refs == 1:
             header = f">{sample_id} reference={ref_id}"
         else:
-            header = f">{sample_id}_{ref_id}"
+            header = f">{sample_id}_{ref_id} reference={ref_id}"
 
         out_lines.append(header + "\n")
         for i in range(0, len(cleaned), line_width):

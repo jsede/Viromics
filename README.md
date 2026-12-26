@@ -55,12 +55,12 @@ An integrated suite for genomic epidemiology of viral pathogens. It combines a m
 - **Node.js** (v18+) and **npm** *(optional — only needed for local dashboard development or offline builds; end-users can use [app.viromics.group](https://app.viromics.group))*
 
 ### 2. Container Execution (Docker / Singularity)
-`-profile docker` and `-profile singularity` pull the prebuilt image **`ghcr.io/jsede/viromics:2.1.0`** automatically from GitHub Container Registry (GHCR) — no manual build is required. Pass `--container_image <image_or_sif>` to pin a different tag, registry image, or local Singularity `.sif` file.
+`-profile docker` and `-profile singularity` pull the prebuilt image **`ghcr.io/jsede/viromics:2.1.1`** automatically from GitHub Container Registry (GHCR) — no manual build is required. Pass `--container_image <image_or_sif>` to pin a different tag, registry image, or local Singularity `.sif` file.
 
 For local development or custom Dockerfile edits, you can optionally build and run a local image instead:
 ```bash
-docker build -t viromics:2.1.0 .
-# Then pass: -profile docker --container_image viromics:2.1.0
+docker build -t viromics:2.1.1 .
+# Then pass: -profile docker --container_image viromics:2.1.1
 ```
 
 > [!NOTE]
@@ -136,7 +136,7 @@ nextflow run pipeline/main.nf \
 | `--qc_warn_depth` / `--qc_warn_breadth` / `--qc_warn_max_n` | `25` / `80.0` / `10.0` | Callable-target QC `WARN` thresholds (mean depth, breadth %, internal N %) |
 | `--ntc_max_breadth` / `--ntc_max_depth` / `--ntc_max_mapped_reads` | `5.0` / `5.0` / `500` | Contamination alert ceilings for negative controls (`NTC*`/`BLANK*`/`NEG*` or `metadata.csv` `type=control`) |
 | `--save_trimmed_fastq` / `--save_raw_bam` | `false` / `false` | Opt-in publishing of trimmed FastQs and unclipped raw BAMs to `results/` (disabled by default to avoid leaking unmapped host reads; primer-trimmed viral BAMs are always published) |
-| `--container_image` | `'ghcr.io/jsede/viromics:2.1.0'` | Container image tag or Singularity `.sif` path for `-profile docker` / `-profile singularity` |
+| `--container_image` | `'ghcr.io/jsede/viromics:2.1.1'` | Container image tag or Singularity `.sif` path for `-profile docker` / `-profile singularity` |
 | `--max_cpus` / `--max_memory` / `--max_time` | `16` / `'32.GB'` / `'24.h'` | Maximum per-process resource ceilings enforced across all tasks |
 | `--outdir` | `./results` | Target directory to write execution results |
 | `-profile` | `standard` | Environment configuration profile (`conda`, `micromamba`, `docker`, `singularity`, or `standard`) |
@@ -162,7 +162,7 @@ barcode26,2026-04-01,Sydney,Bat
 ```
 
 ### 3. Run Pipeline Execution
-Example execution using Oxford Nanopore multiplexed reads and a primer BED scheme under the Conda profile (substitute `-profile micromamba`, `-profile docker`, or `-profile singularity` — Docker and Singularity pull `ghcr.io/jsede/viromics:2.1.0` automatically):
+Example execution using Oxford Nanopore multiplexed reads and a primer BED scheme under the Conda profile (substitute `-profile micromamba`, `-profile docker`, or `-profile singularity` — Docker and Singularity pull `ghcr.io/jsede/viromics:2.1.1` automatically):
 ```bash
 nextflow run pipeline/main.nf \
   --platform ont \

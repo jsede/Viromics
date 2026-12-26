@@ -34,6 +34,7 @@ COMPLEMENT = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 # VCF header lines added for large-indel / DI-junction records
 LARGE_INDEL_VCF_HEADERS = [
     '##FILTER=<ID=DI_JUNCTION,Description="Large structural deletion (> max_large_indel_len); logged for surveillance only and blocked from consensus">',
+    '##INFO=<ID=INDEL,Number=0,Type=Flag,Description="Indicates that the variant is an INDEL.">',
     '##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Structural variant type">',
     '##INFO=<ID=SVLEN,Number=1,Type=Integer,Description="Difference in length between ALT and REF alleles">',
     '##INFO=<ID=AF,Number=1,Type=Float,Description="Competitive re-scored allele frequency across competing alleles at locus">',
@@ -41,8 +42,8 @@ LARGE_INDEL_VCF_HEADERS = [
     '##INFO=<ID=AD_DEL,Number=1,Type=Integer,Description="Informative reads supporting this deletion haplotype">',
     '##INFO=<ID=AD_INS,Number=1,Type=Integer,Description="Effective breakpoint-normalized informative reads supporting this insertion haplotype">',
     '##INFO=<ID=AD_REF,Number=1,Type=Integer,Description="Effective breakpoint-normalized informative reads supporting intact reference">',
-    '##INFO=<ID=ADF,Number=1,Type=Integer,Description="Forward-strand indel-supporting reads">',
-    '##INFO=<ID=ADR,Number=1,Type=Integer,Description="Reverse-strand indel-supporting reads">',
+    '##INFO=<ID=SV_ADF,Number=1,Type=Integer,Description="Forward-strand indel-supporting reads">',
+    '##INFO=<ID=SV_ADR,Number=1,Type=Integer,Description="Reverse-strand indel-supporting reads">',
     '##INFO=<ID=TLEN_SHIFT,Number=1,Type=Float,Description="Median paired-end insert-size shift (bp) of junction-spanning pairs vs local WT pairs">',
     '##INFO=<ID=CALLER,Number=1,Type=String,Description="Large indel discovery method (softclip_junction, cigar_sa_junction, or ins_haplotype_rescore)">',
     '##INFO=<ID=DI_JUNCTION,Number=0,Type=Flag,Description="Candidate defective interfering (DI) RNA junction exceeding max_large_indel_len">',
@@ -2026,8 +2027,8 @@ def write_vcf(vcf_path, sample_id, refs, ref_order, calls):
                 f"DP={c['depth']}",
                 f"AD_INS={alt_ad}",
                 f"AD_REF={c['ad_ref']}",
-                f"ADF={c['adf']}",
-                f"ADR={c['adr']}",
+                f"SV_ADF={c['adf']}",
+                f"SV_ADR={c['adr']}",
                 f"CALLER={c['caller']}",
             ]
             if c["near_primer"]:
@@ -2047,8 +2048,8 @@ def write_vcf(vcf_path, sample_id, refs, ref_order, calls):
                 f"DP={c['depth']}",
                 f"AD_DEL={alt_ad}",
                 f"AD_REF={c['ad_ref']}",
-                f"ADF={c['adf']}",
-                f"ADR={c['adr']}",
+                f"SV_ADF={c['adf']}",
+                f"SV_ADR={c['adr']}",
                 f"CALLER={c['caller']}",
             ]
             if c["tlen_shift"] is not None:

@@ -1,6 +1,6 @@
 process VARIANT_CALL {
     tag "$sample_id"
-    publishDir { "${params.outdir}/${sample_id}/variants" }, mode: 'copy'
+    publishDir { "${params.outdir}/${sample_id}/variants" }, mode: 'copy', pattern: '{*.vcf,*.vcf.gz,*.vcf.gz.tbi,*_ambiguity_mask.bed,*_large_indels.json,versions_variant_call.yml}'
 
     input:
     tuple val(sample_id), path(bam), path(bai)
@@ -36,6 +36,7 @@ process VARIANT_CALL {
     tuple val(sample_id), path("${sample_id}_consensus.vcf"), emit: consensus_vcf
     tuple val(sample_id), path("${sample_id}_ambiguity_mask.bed"), emit: ambiguity_mask
     tuple val(sample_id), path("${sample_id}_large_indels.json"), emit: large_indels_json
+    tuple val(sample_id), path("${sample_id}_pileup.bam"), path("${sample_id}_pileup.bam.bai"), emit: pileup_bam
     tuple val(sample_id), path("versions_variant_call.yml"), emit: versions
 
     script:
@@ -73,11 +74,10 @@ process VARIANT_CALL {
         --vcf-out ${sample_id}_large_indels_raw.vcf \\
         --json-out ${sample_id}_large_indels_raw.json
     """ : """
-    printf '{"sample_id": "%s", "consensus_large_indels": [], "di_junctions": [], "ambiguous_indel_regions": [], "orphan_clip_warnings": [], "tandem_duplications": []}\\n' "${sample_id}" > ${sample_id}_large_indels_raw.json
+    python3 -c 'import json, sys; print(json.dumps({"sample_id": sys.argv[1], "consensus_large_indels": [], "di_junctions": [], "ambiguous_indel_regions": [], "orphan_clip_warnings": [], "tandem_duplications": []}))' "${sample_id}" > ${sample_id}_large_indels_raw.json
     """
-    def li_merge_args = enable_large_indel_calling
-        ? "--large-indels-vcf ${sample_id}_large_indels_raw.vcf --large-indels-json ${sample_id}_large_indels_raw.json --min-large-indel-len ${min_large_indel_len} --min-large-ins-len ${min_large_ins_len} --max-large-indel-len ${max_large_indel_len} --max-di-junction-len ${max_di_junction_len} --min-large-indel-consensus-freq ${min_large_indel_consensus_freq} --min-large-indel-reads ${min_large_indel_reads}"
-        : "--large-indels-json ${sample_id}_large_indels_raw.json --max-large-indel-len 0"
+    def li_vcf_arg = enable_large_indel_calling ? "--large-indels-vcf ${sample_id}_large_indels_raw.vcf" : ""
+    def li_merge_args = "${li_vcf_arg} --large-indels-json ${sample_id}_large_indels_raw.json --min-large-indel-len ${min_large_indel_len} --min-large-ins-len ${min_large_ins_len} --max-large-indel-len ${max_large_indel_len} --max-di-junction-len ${max_di_junction_len} --min-large-indel-consensus-freq ${min_large_indel_consensus_freq} --min-large-indel-reads ${min_large_indel_reads}"
     """
     # Clean blank lines / CRLF in staged reference for bcftools mpileup & norm
     awk '{ sub(/\\r\$/, ""); if (NF > 0) print }' ${reference} > clean_ref.fasta
@@ -117,12 +117,14 @@ ${li_detect_cmd}
     # and strip interior repeat-bleed SNPs
     prepare_consensus_vcf.py \\
         --input ${sample_id}_filtered.vcf \\
+        --raw-vcf ${sample_id}_raw.bcf \\
         --reported-out ${sample_id}.vcf \\
         --consensus-out ${sample_id}_consensus.vcf \\
         --ambiguity-mask-out ${sample_id}_ambiguity_mask.bed \\
         --min-freq ${min_freq} \\
         --min-consensus-freq ${min_consensus_freq} \\
         --min-coverage ${min_coverage} \\
+        --min-consensus-depth ${min_consensus_depth} \\
         --min-variant-qual ${min_variant_qual} \\
         ${iupac_flag} \\
         --min-iupac-freq ${min_iupac_freq} \\
@@ -134,8 +136,8 @@ ${li_detect_cmd}
     bgzip -c ${sample_id}.vcf > ${sample_id}.vcf.gz
     tabix -p vcf ${sample_id}.vcf.gz
 
-    bcftools --version 2>&1 | head -n 1 | sed 's/^bcftools /bcftools: /' > versions_variant_call.yml
-    samtools --version 2>&1 | head -n 1 | sed 's/^samtools /samtools: /' >> versions_variant_call.yml
-    python3 --version 2>&1 | head -n 1 | sed 's/^Python /python: /' >> versions_variant_call.yml
+    bcftools --version 2>&1 | awk 'NR==1 {sub(/^bcftools /, "bcftools: "); print}' > versions_variant_call.yml
+    samtools --version 2>&1 | awk 'NR==1 {sub(/^samtools /, "samtools: "); print}' >> versions_variant_call.yml
+    python3 --version 2>&1 | awk 'NR==1 {sub(/^Python /, "python: "); print}' >> versions_variant_call.yml
     """
 }

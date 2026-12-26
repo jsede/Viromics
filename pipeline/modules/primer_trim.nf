@@ -23,7 +23,7 @@ process PRIMER_TRIM {
                 samtools fixmate -@ ${task.cpus} - - | \\
                 samtools sort -@ ${task.cpus} -o ${sample_id}_trimmed.bam -
             samtools index ${sample_id}_trimmed.bam
-            samtools --version 2>&1 | head -n 1 | sed 's/^samtools /samtools: /' > versions_primer_trim.yml
+            samtools --version 2>&1 | awk 'NR==1 {sub(/^samtools /, "samtools: "); print}' > versions_primer_trim.yml
             """
         } else {
             """
@@ -31,7 +31,7 @@ process PRIMER_TRIM {
             samtools ampliconclip --both-ends --strand --soft-clip --tolerance ${primer_tolerance} --filter-len ${min_clipped_len} --no-excluded -@ ${task.cpus} -b ${primer_bed} ${raw_bam} | \\
                 samtools sort -@ ${task.cpus} -o ${sample_id}_trimmed.bam -
             samtools index ${sample_id}_trimmed.bam
-            samtools --version 2>&1 | head -n 1 | sed 's/^samtools /samtools: /' > versions_primer_trim.yml
+            samtools --version 2>&1 | awk 'NR==1 {sub(/^samtools /, "samtools: "); print}' > versions_primer_trim.yml
             """
         }
     } else {
@@ -39,7 +39,7 @@ process PRIMER_TRIM {
         # No primer scheme provided: preserve staged input symlink and index cleanly
         cp -L ${raw_bam} ${sample_id}_trimmed.bam
         samtools index ${sample_id}_trimmed.bam
-        samtools --version 2>&1 | head -n 1 | sed 's/^samtools /samtools: /' > versions_primer_trim.yml
+        samtools --version 2>&1 | awk 'NR==1 {sub(/^samtools /, "samtools: "); print}' > versions_primer_trim.yml
         """
     }
 }

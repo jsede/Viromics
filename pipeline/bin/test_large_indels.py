@@ -267,6 +267,7 @@ def run_illumina_mini_pipeline(
     li_final_json = os.path.join(td, f"{sample_id}_large_indels.json")
     pcv_args = argparse.Namespace(
         input=filt_vcf,
+        raw_vcf=raw_bcf,
         reported_out=rep_vcf,
         consensus_out=cons_vcf,
         ambiguity_mask_out=ambig_bed,
@@ -290,10 +291,10 @@ def run_illumina_mini_pipeline(
     pcv.prepare_vcfs(pcv_args)
 
     # 6. Consensus generation with consensus-deletion mask subtraction + separate ambiguity mask merge + clean_consensus_fasta
-    mask_bed = os.path.join(td, "low_coverage_mask.bed")
+    mask_bed = os.path.join(td, f"{sample_id}_low_coverage_mask.bed")
     combined_bed = os.path.join(td, "combined_mask.bed")
     cmd_depth = (
-        f"samtools depth -aa -J -Q 20 -q 20 -G 0xF04 {trimmed_bam} | "
+        f"samtools depth -aa -J -s -Q 20 -q 20 -G 0xF04 {trimmed_bam} | "
         f"awk -v min_dp='{min_consensus_depth}' '$3 < min_dp {{print $1 \"\\t\" $2-1 \"\\t\" $2}}' > {mask_bed}"
     )
     subprocess.run(cmd_depth, shell=True, check=True)
@@ -331,6 +332,7 @@ def run_illumina_mini_pipeline(
         "--bams", trimmed_bam,
         "--vcfs", rep_vcf,
         "--consensuses", cons_fa,
+        "--low-coverage-masks", mask_bed,
         "--large-indels", li_final_json,
         "--reference", ref_fa,
         "--min-coverage", str(min_coverage),
@@ -1071,7 +1073,7 @@ class TestLargeIndelsAndDIGuardrails(unittest.TestCase):
             self.assertEqual(emitted, ["RSV_A"])
             with open(out_multi) as f:
                 txt = f.read()
-            self.assertIn(">S01_RSV_A\n", txt)
+            self.assertIn(">S01_RSV_A reference=RSV_A\n", txt)
             self.assertNotIn("RSV_B", txt)
             self.assertEqual(read_fasta_first(out_multi), "ACGTACGTNNNACGTTTT")  # internal NNN preserved, terminal Ns stripped
 

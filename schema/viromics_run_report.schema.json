@@ -165,6 +165,8 @@
         "properties": {
           "sample_id": { "type": "string", "minLength": 1 },
           "primary_reference": { "type": ["string", "null"] },
+          "triggering_reference": { "type": ["string", "null"] },
+          "triggering_references": { "type": "array", "items": { "type": "string" } },
           "mapped_reads": { "type": "integer", "minimum": 0 },
           "callable_mean_depth": { "type": "number", "minimum": 0.0 },
           "callable_breadth_min_cov": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
@@ -192,6 +194,7 @@
         "properties": {
           "sample_id": { "type": "string", "minLength": 1 },
           "is_control": { "type": "boolean" },
+          "control_type": { "type": ["string", "null"], "enum": ["negative_control", "positive_control", null] },
           "control_status": { "type": ["string", "null"], "enum": ["CLEAN", "CONTAMINATION_ALERT", null] },
           "qc_status": { "type": "string", "enum": ["PASS", "WARN", "FAIL"] },
           "qc_reasons": {
@@ -318,6 +321,8 @@
                 "depth": { "type": "integer", "minimum": 0 },
                 "frequency": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
                 "is_consensus": { "type": "boolean" },
+                "iupac_mixed": { "type": "boolean" },
+                "genotype": { "type": ["string", "null"] },
                 "gene": { "type": "string" },
                 "type": { "type": "string" },
                 "aa_change": { "type": "string" },
@@ -413,7 +418,7 @@
             "items": {
               "type": "object",
               "additionalProperties": true,
-              "required": ["reference", "position", "del_start", "del_end", "length", "af", "depth"],
+              "required": ["reference", "position", "length", "af", "depth"],
               "properties": {
                 "svtype": { "type": "string", "enum": ["DEL", "INS"] },
                 "reference": { "type": "string" },
@@ -512,6 +517,11 @@
                 "end": { "type": "integer", "minimum": 1 },
                 "length": { "type": "integer", "minimum": 1 },
                 "supporting_reads": { "type": "integer", "minimum": 0 },
+                "explained_by_translocation": { "type": "boolean" },
+                "resolved_ins_pos": { "type": ["integer", "null"], "minimum": 1 },
+                "resolved_del_start": { "type": ["integer", "null"], "minimum": 1 },
+                "resolved_del_end": { "type": ["integer", "null"], "minimum": 1 },
+                "note": { "type": "string" },
                 "warning": { "type": "string" }
               }
             }

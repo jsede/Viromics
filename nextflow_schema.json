@@ -200,7 +200,7 @@
         "min_consensus_depth": {
           "type": "integer",
           "minimum": 0,
-          "description": "Minimum HQ depth required to call a consensus base; lower positions are masked as 'N' (defaults to --min_coverage)."
+          "description": "Minimum HQ depth required to call a consensus base; lower positions are masked as 'N' (defaults to --min_coverage and must be >= --min_coverage)."
         },
         "min_consensus_freq": {
           "type": "number",
@@ -261,7 +261,7 @@
           "type": "integer",
           "default": 500,
           "minimum": 15,
-          "description": "Hard ceiling (bp) for promoting deletions into consensus FASTA (prevents dominant 1-6 kb DI particles from truncating consensus)."
+          "description": "Hard ceiling (bp) for promoting deletions and insertions into consensus FASTA (remains active even when --enable_large_indel_calling is false)."
         },
         "max_di_junction_len": {
           "type": "integer",
@@ -357,7 +357,7 @@
       "properties": {
         "container_image": {
           "type": "string",
-          "default": "ghcr.io/jsede/viromics:2.1.0",
+          "default": "ghcr.io/jsede/viromics:2.1.1",
           "description": "Container image tag or Singularity .sif path used by -profile docker / -profile singularity."
         },
         "max_cpus": {
